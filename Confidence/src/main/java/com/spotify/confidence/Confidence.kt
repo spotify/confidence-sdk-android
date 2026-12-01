@@ -596,6 +596,41 @@ object ConfidenceFactory {
         eventFlushIntervalMillis = eventFlushIntervalMillis
     )
 
+    /**
+     * Create a Confidence instance with explicit control over automatic visitor IDs.
+     * Existing overloads enable automatic visitor IDs by default.
+     *
+     * @param visitorIdEnabled when false, the SDK does not read or write visitor ID preferences
+     * or add a visitor ID to the context. A caller-provided ID in [initialContext] is preserved.
+     * @param resolveBaseUrl optional custom base URL for flag resolve and apply requests.
+     * @param eventFlushIntervalMillis periodic flush interval in milliseconds, or null to disable.
+     */
+    fun create(
+        context: Context,
+        clientSecret: String,
+        visitorIdEnabled: Boolean,
+        initialContext: Map<String, ConfidenceValue> = mapOf(),
+        region: ConfidenceRegion = ConfidenceRegion.GLOBAL,
+        dispatcher: CoroutineDispatcher = Dispatchers.IO,
+        loggingLevel: LoggingLevel = LoggingLevel.WARN,
+        timeoutMillis: Long = 10000,
+        visitorIdContextKey: String = VISITOR_ID_CONTEXT_KEY,
+        resolveBaseUrl: String? = null,
+        eventFlushIntervalMillis: Long? = null
+    ): Confidence = create(
+        context = context,
+        clientSecret = clientSecret,
+        initialContext = initialContext,
+        region = region,
+        dispatcher = dispatcher,
+        loggingLevel = loggingLevel,
+        timeoutMillis = timeoutMillis,
+        visitorIdContextKey = visitorIdContextKey,
+        resolveBaseUrl = resolveBaseUrl?.let { getResolveBaseUrl(region, it) },
+        eventFlushIntervalMillis = eventFlushIntervalMillis,
+        visitorIdEnabled = visitorIdEnabled
+    )
+
     private fun create(
         context: Context,
         clientSecret: String,
@@ -606,7 +641,8 @@ object ConfidenceFactory {
         timeoutMillis: Long,
         visitorIdContextKey: String,
         resolveBaseUrl: HttpUrl?,
-        eventFlushIntervalMillis: Long? = null
+        eventFlushIntervalMillis: Long? = null,
+        visitorIdEnabled: Boolean = true
     ): Confidence {
         require(eventFlushIntervalMillis == null || eventFlushIntervalMillis > 0) {
             "eventFlushIntervalMillis must be positive, or null to disable periodic flushing"
@@ -648,7 +684,7 @@ object ConfidenceFactory {
         )
 
         val initContext = initialContext.toMutableMap()
-        if (!initContext.containsKey(visitorIdContextKey)) {
+        if (visitorIdEnabled && !initContext.containsKey(visitorIdContextKey)) {
             debugLogger?.logMessage("Adding visitor id to context with key: $visitorIdContextKey")
             initContext[visitorIdContextKey] = ConfidenceValue.String(VisitorUtil.getId(context))
         }
