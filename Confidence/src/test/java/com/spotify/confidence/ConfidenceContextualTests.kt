@@ -11,6 +11,8 @@ import org.junit.Test
 import org.junit.rules.TemporaryFolder
 import org.mockito.kotlin.any
 import org.mockito.kotlin.mock
+import org.mockito.kotlin.never
+import org.mockito.kotlin.verify
 import org.mockito.kotlin.whenever
 import java.nio.file.Files
 
@@ -56,6 +58,19 @@ class ConfidenceContextualTests {
         Assert.assertNotNull(context)
         Assert.assertTrue(context.containsKey(VISITOR_ID_CONTEXT_KEY))
         Assert.assertEquals("my_visitor_id", context[VISITOR_ID_CONTEXT_KEY].toString())
+    }
+
+    @Test
+    fun disabled_visitor_id_skips_preferences_and_context() = runTest {
+        val confidence = ConfidenceFactory.create(
+            mockContext,
+            "clientSecret",
+            visitorIdEnabled = false,
+            dispatcher = UnconfinedTestDispatcher(testScheduler)
+        )
+
+        Assert.assertFalse(confidence.getContext().containsKey(VISITOR_ID_CONTEXT_KEY))
+        verify(mockContext, never()).getSharedPreferences(SHARED_PREFS_NAME, Context.MODE_PRIVATE)
     }
 
     @Test

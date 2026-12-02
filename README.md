@@ -62,6 +62,14 @@ val confidence = ConfidenceFactory.create(
 
 The SDK appends `/v1/flags:resolve` and `/v1/flags:apply` to this URL. Event tracking is not supported by the sidecar resolver and continues to use `https://events.confidence.dev/v1/events:publish`.
 
+#### Visitor ID
+
+- **Default:** If `initialContext` has no value under the visitor ID key, Confidence reuses a UUID from Android `SharedPreferences` or generates and stores one, then adds it to the context. The key is `visitor_id` unless you change it with `visitorIdContextKey`.
+- **Disabled:** Pass `visitorIdEnabled = false` to `ConfidenceFactory.create`. Confidence does not read or write visitor ID preferences, clear an existing stored ID, or add an automatic ID to the context.
+- **Custom:** Pass `initialContext = mapOf("visitor_id" to ConfidenceValue.String(myVisitorId))`. Confidence uses your value without overwriting it or accessing visitor ID preferences, whether automatic IDs are enabled or not. If you changed `visitorIdContextKey`, supply your value under that key.
+
+This option only controls the SDK-generated visitor ID. It does not disable flag caching or event storage, and IDs you supply in the context can still be sent in requests.
+
 #### Initialization strategy
 `initialisationStrategy` is a way to decide how Confidence should act when the provider is being set.
 - `ActivateAndFetchAsync` will make the last fetched flags available immediately and then trigger a background fetch to update the flags for future sessions.
