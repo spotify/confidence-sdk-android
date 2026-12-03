@@ -87,13 +87,8 @@ internal class FlagApplierClientImpl : FlagApplierClient {
             sdk
         )
 
-        val extraHeaders = mutableMapOf<String, String>()
-        telemetry.encodedHeaderValue()?.let { headerValue ->
-            extraHeaders[Telemetry.HEADER_NAME] = headerValue
-        }
-
         return try {
-            applyInteractor.invoke(request, extraHeaders).use { response ->
+            applyInteractor.invoke(request).use { response ->
                 if (response.isSuccessful) {
                     Result.Success(Unit)
                 } else {

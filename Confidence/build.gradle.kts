@@ -55,6 +55,7 @@ dependencies {
     implementation(libs.okHttp)
     implementation(libs.kotlinxSerialization)
     implementation(libs.coroutines)
+    implementation(libs.lifecycleProcess)
     testImplementation(libs.junit)
     testImplementation(libs.coroutines)
     testImplementation(libs.kotlinMockito)
@@ -62,6 +63,7 @@ dependencies {
     testImplementation(libs.mockk)
     testImplementation(libs.kotlinxCoroutinesTest)
     testImplementation(libs.protobufJava)
+    testImplementation(libs.protobufJavaUtil)
 }
 
 protobuf {

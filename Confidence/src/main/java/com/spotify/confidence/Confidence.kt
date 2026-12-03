@@ -1,6 +1,11 @@
 package com.spotify.confidence
 
 import android.content.Context
+import android.os.Handler
+import android.os.Looper
+import androidx.lifecycle.Lifecycle
+import androidx.lifecycle.LifecycleEventObserver
+import androidx.lifecycle.ProcessLifecycleOwner
 import com.spotify.confidence.ConfidenceError.HttpError
 import com.spotify.confidence.ConfidenceError.ParseError
 import com.spotify.confidence.apply.FlagApplierWithRetries
@@ -460,6 +465,7 @@ class Confidence internal constructor(
         }
         if (parent == null) {
             eventSenderEngine.stop()
+            telemetry.flush()
         }
         coroutineScope.cancel()
     }
@@ -670,13 +676,29 @@ object ConfidenceFactory {
             dispatcher,
             resolveBaseUrl
         )
+        val httpClient = OkHttpClient.Builder()
+            .connectTimeout(timeoutMillis, TimeUnit.MILLISECONDS)
+            .callTimeout(timeoutMillis, TimeUnit.MILLISECONDS)
+            .build()
+        val telemetryUploader = TelemetryUploader(
+            clientSecret = clientSecret,
+            httpClient = httpClient,
+            baseUrl = resolveBaseUrl ?: getResolveBaseUrl(region),
+            scope = CoroutineScope(SupervisorJob() + dispatcher),
+            debugLogger = debugLogger
+        )
+        telemetry.onFlush = telemetryUploader::upload
+        Handler(Looper.getMainLooper()).post {
+            ProcessLifecycleOwner.get().lifecycle.addObserver(
+                LifecycleEventObserver { _, event ->
+                    if (event == Lifecycle.Event.ON_STOP) telemetry.flush()
+                }
+            )
+        }
         val flagResolver = RemoteFlagResolver(
             clientSecret = clientSecret,
             region = region,
-            httpClient = OkHttpClient.Builder()
-                .connectTimeout(timeoutMillis, TimeUnit.MILLISECONDS)
-                .callTimeout(timeoutMillis, TimeUnit.MILLISECONDS)
-                .build(),
+            httpClient = httpClient,
             dispatcher = dispatcher,
             telemetry = telemetry,
             baseUrl = resolveBaseUrl,

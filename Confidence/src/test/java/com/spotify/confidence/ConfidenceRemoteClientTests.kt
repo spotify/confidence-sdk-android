@@ -2,7 +2,7 @@
 
 package com.spotify.confidence
 
-import android.util.Base64
+import com.google.protobuf.util.JsonFormat
 import com.spotify.confidence.ConfidenceError.ParseError
 import com.spotify.confidence.client.AppliedFlag
 import com.spotify.confidence.client.Clock
@@ -11,9 +11,6 @@ import com.spotify.confidence.client.Flags
 import com.spotify.confidence.client.ResolveFlags
 import com.spotify.confidence.client.ResolvedFlag
 import com.spotify.telemetry.v1.Types.Monitoring
-import io.mockk.every
-import io.mockk.mockkStatic
-import io.mockk.unmockkStatic
 import junit.framework.TestCase.assertEquals
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
@@ -47,17 +44,12 @@ internal class ConfidenceRemoteClientTests {
 
     @Before
     fun setup() {
-        mockkStatic(Base64::class)
-        every { Base64.encodeToString(any(), any()) } answers {
-            java.util.Base64.getEncoder().encodeToString(firstArg<ByteArray>())
-        }
         mockWebServer.start()
     }
 
     @After
     fun tearDown() {
         mockWebServer.shutdown()
-        unmockkStatic(Base64::class)
     }
 
     @Test
@@ -1011,76 +1003,6 @@ internal class ConfidenceRemoteClientTests {
     }
 
     @Test
-    fun testApplyRequestIncludesTelemetryHeader() = runTest {
-        val testDispatcher = UnconfinedTestDispatcher(testScheduler)
-        val applyDate = Date.from(Instant.parse("2023-03-01T14:01:46.123Z"))
-        val sendDate = Date.from(Instant.parse("2023-03-01T14:03:46.124Z"))
-        val mockClock: Clock = mock()
-        whenever(mockClock.currentTime()).thenReturn(sendDate)
-
-        val telemetry = Telemetry(SDK_ID + "_TEST", Telemetry.Library.CONFIDENCE, "1.0.0")
-        // Pre-populate telemetry so the header will be present
-        telemetry.trackEvaluation(
-            Telemetry.EvaluationReason.TARGETING_MATCH,
-            Telemetry.EvaluationErrorCode.UNSPECIFIED
-        )
-
-        var recordedRequest: RecordedRequest? = null
-        mockWebServer.dispatcher = object : Dispatcher() {
-            override fun dispatch(request: RecordedRequest): MockResponse {
-                recordedRequest = request
-                return MockResponse().setResponseCode(200)
-            }
-        }
-
-        FlagApplierClientImpl(
-            "secret1",
-            telemetry,
-            mockWebServer.url("/v1/flags:apply"),
-            mockClock,
-            dispatcher = testDispatcher
-        ).apply(listOf(AppliedFlag("flag1", applyDate)), "token1")
-
-        val header = recordedRequest?.getHeader(Telemetry.HEADER_NAME)
-        assertTrue(
-            "Expected ${Telemetry.HEADER_NAME} header on apply request",
-            header != null && header.isNotEmpty()
-        )
-    }
-
-    @Test
-    fun testApplyRequestOmitsHeaderWhenNoTelemetry() = runTest {
-        val testDispatcher = UnconfinedTestDispatcher(testScheduler)
-        val applyDate = Date.from(Instant.parse("2023-03-01T14:01:46.123Z"))
-        val sendDate = Date.from(Instant.parse("2023-03-01T14:03:46.124Z"))
-        val mockClock: Clock = mock()
-        whenever(mockClock.currentTime()).thenReturn(sendDate)
-
-        val telemetry = Telemetry(SDK_ID + "_TEST", Telemetry.Library.CONFIDENCE, "1.0.0")
-
-        var recordedRequest: RecordedRequest? = null
-        mockWebServer.dispatcher = object : Dispatcher() {
-            override fun dispatch(request: RecordedRequest): MockResponse {
-                recordedRequest = request
-                return MockResponse().setResponseCode(200)
-            }
-        }
-
-        FlagApplierClientImpl(
-            "secret1",
-            telemetry,
-            mockWebServer.url("/v1/flags:apply"),
-            mockClock,
-            dispatcher = testDispatcher
-        ).apply(listOf(AppliedFlag("flag1", applyDate)), "token1")
-
-        assertTrue(
-            "No telemetry header expected when no events tracked",
-            recordedRequest?.getHeader(Telemetry.HEADER_NAME) == null
-        )
-    }
-
-    @Test
     fun testApplyReturnsSuccessfulAfter200() = runTest {
         val testDispatcher = UnconfinedTestDispatcher(testScheduler)
         val applyDate = Date.from(Instant.parse("2023-03-01T14:01:46.123Z"))
@@ -1140,7 +1062,7 @@ internal class ConfidenceRemoteClientTests {
         delay(100)
         assertNull(
             "Cancelled resolve should not produce a telemetry trace",
-            telemetry.encodedHeaderValue()
+            telemetry.snapshot()
         )
     }
 
@@ -1164,9 +1086,9 @@ internal class ConfidenceRemoteClientTests {
 
         resolver.resolve(listOf(), mapOf())
 
-        val headerValue = tel.encodedHeaderValue()
+        val headerValue = tel.snapshot()
         assertNotNull("Successful resolve should produce a telemetry trace", headerValue)
-        val monitoring = Monitoring.parseFrom(java.util.Base64.getDecoder().decode(headerValue!!))
+        val monitoring = Monitoring.newBuilder().also { JsonFormat.parser().merge(headerValue.toString(), it) }.build()
         val trace = monitoring.getLibraryTraces(0).getTraces(0)
         assertEquals(ProtoStatus.STATUS_SUCCESS, trace.requestTrace.status)
     }
@@ -1193,9 +1115,9 @@ internal class ConfidenceRemoteClientTests {
             // expected
         }
 
-        val headerValue = tel.encodedHeaderValue()
+        val headerValue = tel.snapshot()
         assertNotNull("Failed resolve should produce a telemetry trace", headerValue)
-        val monitoring = Monitoring.parseFrom(java.util.Base64.getDecoder().decode(headerValue!!))
+        val monitoring = Monitoring.newBuilder().also { JsonFormat.parser().merge(headerValue.toString(), it) }.build()
         val trace = monitoring.getLibraryTraces(0).getTraces(0)
         assertEquals(ProtoStatus.STATUS_ERROR, trace.requestTrace.status)
     }
@@ -1229,14 +1151,13 @@ internal class ConfidenceRemoteClientTests {
             // expected
         }
 
-        val headerValue = tel.encodedHeaderValue()
+        val headerValue = tel.snapshot()
         assertNotNull(
             "Offline resolve should produce a telemetry trace",
             headerValue
         )
 
-        val bytes = java.util.Base64.getDecoder().decode(headerValue!!)
-        val monitoring = Monitoring.parseFrom(bytes)
+        val monitoring = Monitoring.newBuilder().also { JsonFormat.parser().merge(headerValue.toString(), it) }.build()
         val trace = monitoring.getLibraryTraces(0).tracesList.first()
         assertEquals(ProtoStatus.STATUS_OFFLINE, trace.requestTrace.status)
     }
