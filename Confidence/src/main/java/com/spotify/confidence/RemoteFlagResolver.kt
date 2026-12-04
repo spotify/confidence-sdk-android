@@ -80,6 +80,7 @@ internal class RemoteFlagResolver(
                     val elapsedMs = (System.nanoTime() - startTime) / 1_000_000
                     telemetry.trackResolveLatency(elapsedMs, status)
                 }
+                telemetry.flush()
             }
         }
 

@@ -1,11 +1,6 @@
 package com.spotify.confidence
 
 import android.content.Context
-import android.os.Handler
-import android.os.Looper
-import androidx.lifecycle.Lifecycle
-import androidx.lifecycle.LifecycleEventObserver
-import androidx.lifecycle.ProcessLifecycleOwner
 import com.spotify.confidence.ConfidenceError.HttpError
 import com.spotify.confidence.ConfidenceError.ParseError
 import com.spotify.confidence.apply.FlagApplierWithRetries
@@ -332,6 +327,7 @@ class Confidence internal constructor(
 
     override fun flush() {
         eventSenderEngine.flush()
+        telemetry.flush()
     }
 
     private val networkExceptionHandler by lazy {
@@ -688,13 +684,6 @@ object ConfidenceFactory {
             debugLogger = debugLogger
         )
         telemetry.onFlush = telemetryUploader::upload
-        Handler(Looper.getMainLooper()).post {
-            ProcessLifecycleOwner.get().lifecycle.addObserver(
-                LifecycleEventObserver { _, event ->
-                    if (event == Lifecycle.Event.ON_STOP) telemetry.flush()
-                }
-            )
-        }
         val flagResolver = RemoteFlagResolver(
             clientSecret = clientSecret,
             region = region,

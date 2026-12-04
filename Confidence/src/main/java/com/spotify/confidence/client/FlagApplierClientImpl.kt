@@ -97,6 +97,8 @@ internal class FlagApplierClientImpl : FlagApplierClient {
             }
         } catch (_: Exception) {
             Result.Failure()
+        } finally {
+            telemetry.flush()
         }
     }
 }

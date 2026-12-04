@@ -3,6 +3,8 @@
 package com.spotify.confidence
 
 import com.google.protobuf.util.JsonFormat
+import com.spotify.confidence.client.AppliedFlag
+import com.spotify.confidence.client.FlagApplierClientImpl
 import com.spotify.telemetry.v1.Types.LibraryTraces
 import com.spotify.telemetry.v1.Types.Monitoring
 import kotlinx.coroutines.CoroutineScope
@@ -657,6 +659,51 @@ class TelemetryTest {
         } finally {
             mockWebServer.shutdown()
         }
+    }
+
+    @Test
+    fun testApplyFlushesTelemetry() = runTest {
+        val mockWebServer = MockWebServer()
+        mockWebServer.start()
+        try {
+            mockWebServer.enqueue(MockResponse().setResponseCode(200))
+            val telemetry = Telemetry("test-sdk", Telemetry.Library.CONFIDENCE, "1.0.0")
+            val batches = mutableListOf<JsonObject>()
+            telemetry.onFlush = { batches.add(it) }
+            telemetry.trackResolveLatency(1, Telemetry.RequestStatus.SUCCESS)
+
+            FlagApplierClientImpl(
+                clientSecret = "secret",
+                telemetry = telemetry,
+                region = ConfidenceRegion.EUROPE,
+                dispatcher = UnconfinedTestDispatcher(testScheduler),
+                resolveBaseUrl = mockWebServer.url("")
+            ).apply(listOf(AppliedFlag("flag", java.util.Date())), "token")
+
+            assertEquals(1, batches.size)
+        } finally {
+            mockWebServer.shutdown()
+        }
+    }
+
+    @Test
+    fun testConfidenceFlushFlushesTelemetry() {
+        val confidence = Confidence(
+            clientSecret = "",
+            dispatcher = Dispatchers.Unconfined,
+            eventSenderEngine = mock(),
+            diskStorage = mock(),
+            flagResolver = mock(),
+            flagApplierClient = mock(),
+            debugLogger = null
+        )
+        val batches = mutableListOf<JsonObject>()
+        confidence.telemetry.onFlush = { batches.add(it) }
+        confidence.telemetry.trackResolveLatency(1, Telemetry.RequestStatus.SUCCESS)
+
+        confidence.flush()
+
+        assertEquals(1, batches.size)
     }
 
     @Test
