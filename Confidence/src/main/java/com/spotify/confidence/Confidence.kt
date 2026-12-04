@@ -327,6 +327,7 @@ class Confidence internal constructor(
 
     override fun flush() {
         eventSenderEngine.flush()
+        telemetry.flush()
     }
 
     private val networkExceptionHandler by lazy {
@@ -460,6 +461,7 @@ class Confidence internal constructor(
         }
         if (parent == null) {
             eventSenderEngine.stop()
+            telemetry.flush()
         }
         coroutineScope.cancel()
     }
@@ -670,13 +672,22 @@ object ConfidenceFactory {
             dispatcher,
             resolveBaseUrl
         )
+        val httpClient = OkHttpClient.Builder()
+            .connectTimeout(timeoutMillis, TimeUnit.MILLISECONDS)
+            .callTimeout(timeoutMillis, TimeUnit.MILLISECONDS)
+            .build()
+        val telemetryUploader = TelemetryUploader(
+            clientSecret = clientSecret,
+            httpClient = httpClient,
+            baseUrl = resolveBaseUrl ?: getResolveBaseUrl(region),
+            scope = CoroutineScope(SupervisorJob() + dispatcher),
+            debugLogger = debugLogger
+        )
+        telemetry.onFlush = telemetryUploader::upload
         val flagResolver = RemoteFlagResolver(
             clientSecret = clientSecret,
             region = region,
-            httpClient = OkHttpClient.Builder()
-                .connectTimeout(timeoutMillis, TimeUnit.MILLISECONDS)
-                .callTimeout(timeoutMillis, TimeUnit.MILLISECONDS)
-                .build(),
+            httpClient = httpClient,
             dispatcher = dispatcher,
             telemetry = telemetry,
             baseUrl = resolveBaseUrl,
