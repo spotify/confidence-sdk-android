@@ -86,6 +86,9 @@ internal class FileDiskStorage internal constructor(
         FlagResolution.EMPTY
     }
 
+    @JvmSynthetic
+    internal fun readFlagsForInspection(): FlagResolution = readFlagResolution { throw it }
+
     private fun readFlagResolution(onDecodeFailure: (Throwable) -> FlagResolution): FlagResolution = lock.read {
         if (!flagsFile.exists()) return@read FlagResolution.EMPTY
         val fileText: String = flagsFile.bufferedReader().use { it.readText() }

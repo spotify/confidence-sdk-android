@@ -10,6 +10,7 @@ import com.spotify.confidence.cache.ResolveStorageMetadataStorage
 import com.spotify.confidence.cache.getResolveStorageMetadata
 import com.spotify.confidence.client.FlagApplierClient
 import com.spotify.confidence.client.FlagApplierClientImpl
+import com.spotify.confidence.client.ResolvedFlag
 import com.spotify.confidence.client.SdkMetadata
 import kotlinx.coroutines.CoroutineDispatcher
 import kotlinx.coroutines.CoroutineExceptionHandler
@@ -402,8 +403,20 @@ class Confidence internal constructor(
      * Activating the cache means that the flag data on disk is loaded into memory, so consumers can access flag values.
      */
     fun activate() {
-        val resolveResponse = diskStorage.read()
-        cache.refresh(resolveResponse)
+        synchronized(cache) {
+            cache.refresh(diskStorage.read())
+        }
+    }
+
+    // Called reflectively by the optional debug artifact.
+    @Suppress("unused")
+    private fun readFlagResolutionsForDebug(): Pair<List<ResolvedFlag>, List<ResolvedFlag>> {
+        val storage = diskStorage as FileDiskStorage
+        val (stored, active) = synchronized(cache) {
+            storage.readFlagsForInspection().flags to cache.get()?.flags.orEmpty()
+        }
+        return stored.map { it.copy(value = it.value.snapshot(), shouldApply = false) } to
+            active.map { it.copy(value = it.value.snapshot(), shouldApply = false) }
     }
 
     /**

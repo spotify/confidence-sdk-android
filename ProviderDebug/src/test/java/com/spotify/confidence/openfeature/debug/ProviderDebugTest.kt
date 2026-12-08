@@ -1,0 +1,164 @@
+package com.spotify.confidence.openfeature.debug
+
+import android.content.Context
+import com.spotify.confidence.Confidence
+import com.spotify.confidence.ConfidenceFactory
+import com.spotify.confidence.ConfidenceValue
+import com.spotify.confidence.FlagResolution
+import com.spotify.confidence.LoggingLevel
+import com.spotify.confidence.ResolveReason
+import com.spotify.confidence.client.ResolvedFlag
+import com.spotify.confidence.openfeature.ConfidenceFeatureProvider
+import dev.openfeature.kotlin.sdk.Value
+import kotlinx.coroutines.CoroutineDispatcher
+import kotlinx.coroutines.ExperimentalCoroutinesApi
+import kotlinx.coroutines.flow.first
+import kotlinx.coroutines.test.StandardTestDispatcher
+import kotlinx.coroutines.test.advanceUntilIdle
+import kotlinx.coroutines.test.runTest
+import kotlinx.coroutines.withTimeoutOrNull
+import kotlinx.serialization.SerializationException
+import kotlinx.serialization.encodeToString
+import kotlinx.serialization.json.Json
+import okhttp3.mockwebserver.MockWebServer
+import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
+import org.junit.Assert.assertNull
+import org.junit.Assert.assertTrue
+import org.junit.Rule
+import org.junit.Test
+import org.junit.rules.TemporaryFolder
+import org.mockito.kotlin.any
+import org.mockito.kotlin.mock
+import org.mockito.kotlin.whenever
+import java.io.File
+
+@OptIn(ExperimentalCoroutinesApi::class)
+class ProviderDebugTest {
+    @get:Rule
+    val directory = TemporaryFolder()
+
+    @get:Rule
+    val server = MockWebServer()
+
+    private val flagsFile get() = File(directory.root, "confidence_flags_cache.json")
+    private val metadataFile get() = File(directory.root, "confidence_flags_cache_metadata.json")
+    private val applyFile get() = File(directory.root, "confidence_apply_cache.json")
+
+    @Test
+    fun `inspection lists stored flags without activating or recording exposure`() = runTest {
+        val (confidence, provider) = createProvider(StandardTestDispatcher(testScheduler))
+        try {
+            store(flag("example-flag", ConfidenceValue.Integer(5)))
+            metadataFile.writeText("""{"lastFetchedAtMillis":1234}""")
+            val storedBytes = flagsFile.readBytes().toList()
+            val metadataBytes = metadataFile.readBytes().toList()
+
+            val debug = provider.debug()
+            val entry = debug.listFlags().flags.getValue("example-flag")
+            assertNull(entry.active)
+            assertFalse(entry.isActive)
+            assertEquals(Value.Structure(mapOf("value" to Value.Integer(5))), entry.stored?.value)
+            assertNull(debug.listFlags().flags.getValue("example-flag").active)
+
+            confidence.activate()
+            assertTrue(debug.listFlags().flags.getValue("example-flag").isActive)
+            advanceUntilIdle()
+            assertNull(withTimeoutOrNull(1) { provider.observe().first() })
+            assertEquals(0, server.requestCount)
+            assertFalse(applyFile.exists())
+            assertEquals(storedBytes, flagsFile.readBytes().toList())
+            assertEquals(metadataBytes, metadataFile.readBytes().toList())
+        } finally {
+            provider.shutdown()
+        }
+    }
+
+    @Test
+    fun `inspection merges stored and active observations without falling back`() = runTest {
+        val (confidence, provider) = createProvider(StandardTestDispatcher(testScheduler))
+        try {
+            store(flag("removed", ConfidenceValue.Boolean(true)), flag("changed", ConfidenceValue.Integer(1)))
+            confidence.activate()
+            store(
+                flag("new", null),
+                flag(
+                    "changed",
+                    ConfidenceValue.List(listOf(ConfidenceValue.Double(2.0), ConfidenceValue.Null)),
+                    variant = "pending",
+                    reason = ResolveReason.RESOLVE_REASON_NO_SEGMENT_MATCH
+                )
+            )
+
+            val flags = provider.debug().listFlags().flags
+            assertEquals(setOf("removed", "changed", "new"), flags.keys)
+            assertNull(flags.getValue("removed").stored)
+            assertTrue(flags.getValue("removed").isActive)
+            assertNull(flags.getValue("new").active)
+            assertNull(checkNotNull(flags.getValue("new").stored).value)
+            val changed = flags.getValue("changed")
+            assertEquals("pending", changed.stored?.variant)
+            assertEquals(ResolveReason.RESOLVE_REASON_NO_SEGMENT_MATCH, changed.stored?.resolveReason)
+            assertEquals(
+                Value.Structure(mapOf("value" to Value.List(listOf(Value.Double(2.0), Value.Null)))),
+                changed.stored?.value
+            )
+            assertEquals("initial", changed.active?.variant)
+            assertEquals(ResolveReason.RESOLVE_REASON_MATCH, changed.active?.resolveReason)
+            assertEquals(Value.Structure(mapOf("value" to Value.Integer(1))), changed.active?.value)
+
+            confidence.activate()
+            val activated = provider.debug().listFlags().flags
+            assertTrue(activated.getValue("new").isActive)
+            assertNull(checkNotNull(activated.getValue("new").active).value)
+            assertFalse("removed" in activated)
+            assertTrue("removed" in flags)
+        } finally {
+            provider.shutdown()
+        }
+    }
+
+    @Test
+    fun `inspection reports corrupt storage without deleting it`() = runTest {
+        val (_, provider) = createProvider(StandardTestDispatcher(testScheduler))
+        try {
+            assertTrue(provider.debug().listFlags().flags.isEmpty())
+            flagsFile.writeText("not JSON")
+            metadataFile.writeText("""{"lastFetchedAtMillis":1234}""")
+
+            val failure = runCatching { provider.debug().listFlags() }.exceptionOrNull()
+            assertTrue("Expected a decode failure, got $failure", failure is SerializationException)
+
+            assertEquals("not JSON", flagsFile.readText())
+            assertEquals("""{"lastFetchedAtMillis":1234}""", metadataFile.readText())
+        } finally {
+            provider.shutdown()
+        }
+    }
+
+    private fun createProvider(dispatcher: CoroutineDispatcher): Pair<Confidence, ConfidenceFeatureProvider> {
+        val context: Context = mock()
+        whenever(context.filesDir).thenReturn(directory.root)
+        whenever(context.getDir(any(), any())).thenReturn(directory.newFolder())
+        val confidence = ConfidenceFactory.create(
+            context = context,
+            clientSecret = "debug-test",
+            dispatcher = dispatcher,
+            loggingLevel = LoggingLevel.NONE,
+            visitorIdEnabled = false,
+            resolveBaseUrl = server.url("/").toString()
+        )
+        return confidence to ConfidenceFeatureProvider.create(confidence)
+    }
+
+    private fun store(vararg flags: ResolvedFlag) {
+        flagsFile.writeText(Json.encodeToString(FlagResolution(emptyMap(), flags.toList(), "test-token")))
+    }
+
+    private fun flag(
+        name: String,
+        value: ConfidenceValue?,
+        variant: String = "initial",
+        reason: ResolveReason = ResolveReason.RESOLVE_REASON_MATCH
+    ) = ResolvedFlag(name, variant, value?.let { mapOf("value" to it) }.orEmpty(), reason, shouldApply = true)
+}
