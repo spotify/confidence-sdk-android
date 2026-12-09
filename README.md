@@ -31,6 +31,25 @@ implementation("com.spotify.confidence:openfeature-provider-android:0.6.12")
 Where `0.6.12` is the most recent version of the Provider. Released versions can be found under "Releases" within this repository.
 <!---x-release-please-end-->
 
+### Inspecting local flags in development
+
+Add `com.spotify.confidence:openfeature-provider-android-debug` at the same version as the provider. Use `debugImplementation` and put the call site under `src/debug` to leave inspection and its R8 rules out of your release app.
+
+```kotlin
+import com.spotify.confidence.openfeature.debug
+
+// In a coroutine, with an existing ConfidenceFeatureProvider:
+val result = provider.debug().listFlags()
+val entry = result.getOrNull()?.flags?.get("example-flag")
+val stored = entry?.stored
+val active = entry?.active
+```
+
+A stored flag may not have been activated yet. An active flag can remain active after a later fetch removes it from storage. Each observation reports its own raw OpenFeature value, variant, and resolve reason. `isActivated` means the flag is present in the activated configuration, even if it has no value. Android's cache cannot distinguish a missing top-level value from an empty flag structure, so both are reported as a null observation value. Explicit OpenFeature nulls inside structures remain distinct.
+
+If a value cannot be represented in OpenFeature, its observation has `value == null` and `isValueUnrepresentable == true`. Both the observation and the rest of the snapshot remain available.
+
+Inspection does not fetch, evaluate, activate, apply, or record exposure. `listFlags()` returns a `Result<FlagSnapshot>`: an empty snapshot is a success, and inspection errors are failures. Cache read errors do not modify the cache. Normal coroutine cancellation still propagates. The snapshot is not a flag catalog and does not expose schemas or overrides.
 
 ### Creating the Confidence provider and connecting it to the OpenFeature SDK
 You can create your `ConfidenceProvider` instance using the `ConfidenceFactory` class like this:

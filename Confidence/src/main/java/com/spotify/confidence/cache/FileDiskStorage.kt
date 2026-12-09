@@ -80,21 +80,24 @@ internal class FileDiskStorage internal constructor(
         }
     }
 
-    override fun read(): FlagResolution = lock.read {
-        if (!flagsFile.exists()) return FlagResolution.EMPTY
+    override fun read(): FlagResolution = readFlagResolution {
+        flagsFile.delete()
+        resolveMetadataFile.delete()
+        FlagResolution.EMPTY
+    }
+
+    @JvmSynthetic
+    internal fun readFlagsForInspection(): FlagResolution = readFlagResolution { throw it }
+
+    private fun readFlagResolution(onDecodeFailure: (Throwable) -> FlagResolution): FlagResolution = lock.read {
+        if (!flagsFile.exists()) return@read FlagResolution.EMPTY
         val fileText: String = flagsFile.bufferedReader().use { it.readText() }
-        return if (fileText.isEmpty()) {
-            FlagResolution.EMPTY
-        } else {
-            try {
-                Json.decodeFromString(fileText)
-            } catch (e: Throwable) {
-                // Delete corrupted file - safe to do while holding read lock
-                // since we're the only thread accessing it
-                flagsFile.delete()
-                resolveMetadataFile.delete()
-                FlagResolution.EMPTY
-            }
+        if (fileText.isEmpty()) return@read FlagResolution.EMPTY
+
+        try {
+            Json.decodeFromString(fileText)
+        } catch (e: Throwable) {
+            onDecodeFailure(e)
         }
     }
 

@@ -42,6 +42,10 @@ class ConfidenceFeatureProvider private constructor(
 ) : FeatureProvider {
     private val providerEvents = MutableSharedFlow<OpenFeatureProviderEvents>(replay = 1)
 
+    // Called reflectively by the optional debug artifact.
+    @Suppress("unused")
+    private fun confidenceForDebug(): Confidence = confidence
+
     override suspend fun initialize(initialContext: EvaluationContext?) {
         try {
             initialContext?.toConfidenceContext()?.let {

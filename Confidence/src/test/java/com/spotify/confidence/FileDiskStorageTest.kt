@@ -35,9 +35,13 @@ class FileDiskStorageTest {
     @Test
     fun handleCrashingDeserializationForFlags() {
         flagsFile.writeText(badFile)
+        diskStorage.markFetched()
+
         val read = diskStorage.read()
+
         Assert.assertEquals(FlagResolution.EMPTY, read)
         Assert.assertFalse(flagsFile.exists())
+        Assert.assertFalse(resolveMetadataFile.exists())
 
         diskStorage.store(FlagResolution(mapOf("name" to ConfidenceValue.String("emu64a")), listOf(), "abcd"))
         Assert.assertTrue(flagsFile.exists())
