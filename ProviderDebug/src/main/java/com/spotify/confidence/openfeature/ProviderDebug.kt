@@ -71,7 +71,7 @@ class FlagSnapshot internal constructor(val flags: Map<String, FlagSnapshotEntry
  */
 class FlagSnapshotEntry internal constructor(val stored: FlagObservation?, val active: FlagObservation?) {
     /** Whether the activated resolution contains the flag, even if it has no value. */
-    val isActive: Boolean get() = active != null
+    val isActivated: Boolean get() = active != null
 }
 
 /**

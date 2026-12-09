@@ -11,7 +11,7 @@ public final class com/spotify/confidence/openfeature/FlagSnapshot {
 public final class com/spotify/confidence/openfeature/FlagSnapshotEntry {
 	public final fun getActive ()Lcom/spotify/confidence/openfeature/FlagObservation;
 	public final fun getStored ()Lcom/spotify/confidence/openfeature/FlagObservation;
-	public final fun isActive ()Z
+	public final fun isActivated ()Z
 }
 
 public final class com/spotify/confidence/openfeature/ProviderDebug {

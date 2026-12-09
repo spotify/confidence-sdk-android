@@ -45,7 +45,7 @@ val stored = entry?.stored
 val active = entry?.active
 ```
 
-A stored flag may not have been activated yet. An active flag can remain active after a later fetch removes it from storage. Each observation reports its own raw OpenFeature value, variant, and resolve reason. `isActive` means the flag is present in the activated configuration, even if it has no value. Android's cache cannot distinguish a missing top-level value from an empty flag structure, so both are reported as a null observation value. Explicit OpenFeature nulls inside structures remain distinct.
+A stored flag may not have been activated yet. An active flag can remain active after a later fetch removes it from storage. Each observation reports its own raw OpenFeature value, variant, and resolve reason. `isActivated` means the flag is present in the activated configuration, even if it has no value. Android's cache cannot distinguish a missing top-level value from an empty flag structure, so both are reported as a null observation value. Explicit OpenFeature nulls inside structures remain distinct.
 
 Inspection does not fetch, evaluate, activate, apply, or record exposure. `listFlags()` returns a `Result<FlagSnapshot>`: an empty snapshot is a success, and inspection errors are failures. Cache read errors do not modify the cache. Normal coroutine cancellation still propagates. The snapshot is not a flag catalog and does not expose schemas or overrides.
 

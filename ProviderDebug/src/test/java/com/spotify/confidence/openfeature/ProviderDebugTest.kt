@@ -57,12 +57,12 @@ class ProviderDebugTest {
             val debug = provider.debug()
             val entry = debug.listFlags().getOrThrow().flags.getValue("example-flag")
             assertNull(entry.active)
-            assertFalse(entry.isActive)
+            assertFalse(entry.isActivated)
             assertEquals(Value.Structure(mapOf("value" to Value.Integer(5))), entry.stored?.value)
             assertNull(debug.listFlags().getOrThrow().flags.getValue("example-flag").active)
 
             confidence.activate()
-            assertTrue(debug.listFlags().getOrThrow().flags.getValue("example-flag").isActive)
+            assertTrue(debug.listFlags().getOrThrow().flags.getValue("example-flag").isActivated)
             advanceUntilIdle()
             assertNull(withTimeoutOrNull(1) { provider.observe().first() })
             assertEquals(0, server.requestCount)
@@ -93,7 +93,7 @@ class ProviderDebugTest {
             val flags = provider.debug().listFlags().getOrThrow().flags
             assertEquals(setOf("removed", "changed", "new"), flags.keys)
             assertNull(flags.getValue("removed").stored)
-            assertTrue(flags.getValue("removed").isActive)
+            assertTrue(flags.getValue("removed").isActivated)
             assertNull(flags.getValue("new").active)
             assertNull(checkNotNull(flags.getValue("new").stored).value)
             val changed = flags.getValue("changed")
@@ -109,7 +109,7 @@ class ProviderDebugTest {
 
             confidence.activate()
             val activated = provider.debug().listFlags().getOrThrow().flags
-            assertTrue(activated.getValue("new").isActive)
+            assertTrue(activated.getValue("new").isActivated)
             assertNull(checkNotNull(activated.getValue("new").active).value)
             assertFalse("removed" in activated)
             assertTrue("removed" in flags)
