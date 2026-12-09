@@ -29,6 +29,7 @@ class ProviderDebug internal constructor(private val provider: ConfidenceFeature
     /**
      * Reads the persisted and activated flag resolutions on an I/O dispatcher. This does not fetch,
      * activate, evaluate, apply, or record exposure, and does not repair an unreadable cache.
+     * An unrepresentable value is marked on its [FlagObservation] without failing the snapshot.
      *
      * @return A successful snapshot, including an empty one if neither source contains flags, or a failure
      * if inspection cannot complete. A failure is not treated as an empty snapshot.
@@ -79,10 +80,17 @@ class FlagSnapshotEntry internal constructor(val stored: FlagObservation?, val a
  *
  * @property value The raw OpenFeature value. The cache represents a missing value and an empty top-level
  * structure identically, so both are reported as Kotlin `null`. Explicit [Value.Null] inside a structure is preserved.
+ * @property isValueUnrepresentable Whether this observation had a value that could not be converted.
+ * In that case [value] is `null`, but the observation still reports its variant and resolve reason.
  * @property variant The variant identifier recorded in this resolution.
  * @property resolveReason The reason recorded in this resolution, not recomputed against the current context.
  */
-class FlagObservation internal constructor(val value: Value?, val variant: String, val resolveReason: ResolveReason)
+class FlagObservation internal constructor(
+    val value: Value?,
+    val isValueUnrepresentable: Boolean,
+    val variant: String,
+    val resolveReason: ResolveReason
+)
 
 private val confidenceForDebug by lazy { ConfidenceFeatureProvider::class.java.debugMethod("confidenceForDebug") }
 private val readFlagResolutionsForDebug by lazy { Confidence::class.java.debugMethod("readFlagResolutionsForDebug") }
@@ -111,11 +119,18 @@ private fun incompatibleBridge(cause: Exception) = IllegalStateException(
 private fun List<ResolvedFlag>.toObservations(): Map<String, FlagObservation> = buildMap {
     for (flag in this@toObservations) {
         if (flag.flag !in this) {
-            val value = flag.value.takeIf { it.isNotEmpty() }?.let { ConfidenceValue.Struct(it).toValue() }
-            put(flag.flag, FlagObservation(value, flag.variant, flag.reason))
+            val observation = try {
+                val value = flag.value.takeIf { it.isNotEmpty() }?.let { ConfidenceValue.Struct(it).toValue() }
+                FlagObservation(value, isValueUnrepresentable = false, flag.variant, flag.reason)
+            } catch (_: UnrepresentableFlagValueException) {
+                FlagObservation(null, isValueUnrepresentable = true, flag.variant, flag.reason)
+            }
+            put(flag.flag, observation)
         }
     }
 }
+
+private class UnrepresentableFlagValueException : Exception()
 
 private fun ConfidenceValue.toValue(): Value = when (this) {
     is ConfidenceValue.Boolean -> Value.Boolean(boolean)
@@ -126,5 +141,5 @@ private fun ConfidenceValue.toValue(): Value = when (this) {
     is ConfidenceValue.String -> Value.String(string)
     is ConfidenceValue.Struct -> Value.Structure(map.mapValues { (_, value) -> value.toValue() })
     is ConfidenceValue.Timestamp -> Value.Instant(Instant.fromEpochMilliseconds(dateTime.time))
-    is ConfidenceValue.Date -> error("A date-only flag value cannot be represented as an OpenFeature instant")
+    is ConfidenceValue.Date -> throw UnrepresentableFlagValueException()
 }

@@ -2,6 +2,7 @@ public final class com/spotify/confidence/openfeature/FlagObservation {
 	public final fun getResolveReason ()Lcom/spotify/confidence/ResolveReason;
 	public final fun getValue ()Ldev/openfeature/kotlin/sdk/Value;
 	public final fun getVariant ()Ljava/lang/String;
+	public final fun isValueUnrepresentable ()Z
 }
 
 public final class com/spotify/confidence/openfeature/FlagSnapshot {

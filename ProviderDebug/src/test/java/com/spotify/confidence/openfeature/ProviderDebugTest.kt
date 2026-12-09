@@ -95,7 +95,9 @@ class ProviderDebugTest {
             assertNull(flags.getValue("removed").stored)
             assertTrue(flags.getValue("removed").isActivated)
             assertNull(flags.getValue("new").active)
-            assertNull(checkNotNull(flags.getValue("new").stored).value)
+            val new = checkNotNull(flags.getValue("new").stored)
+            assertNull(new.value)
+            assertFalse(new.isValueUnrepresentable)
             val changed = flags.getValue("changed")
             assertEquals("pending", changed.stored?.variant)
             assertEquals(ResolveReason.RESOLVE_REASON_NO_SEGMENT_MATCH, changed.stored?.resolveReason)
@@ -137,14 +139,30 @@ class ProviderDebugTest {
     }
 
     @Test
-    fun `inspection returns a conversion failure for an unsupported value`() = runTest {
-        val (_, provider) = createProvider(StandardTestDispatcher(testScheduler))
+    fun `an unrepresentable nested value does not discard other observations`() = runTest {
+        val (confidence, provider) = createProvider(StandardTestDispatcher(testScheduler))
         try {
-            store(flag("example-flag", ConfidenceValue.Date(Date(0))))
+            store(
+                flag("schedule", ConfidenceValue.List(listOf(ConfidenceValue.Date(Date(0)))), variant = "scheduled"),
+                flag("welcome", ConfidenceValue.Boolean(true))
+            )
+            confidence.activate()
+            store(flag("schedule", ConfidenceValue.Integer(2), variant = "pending"))
 
-            val failure = provider.debug().listFlags().exceptionOrNull()
+            val flags = provider.debug().listFlags().getOrThrow().flags
 
-            assertEquals("A date-only flag value cannot be represented as an OpenFeature instant", failure?.message)
+            val schedule = flags.getValue("schedule")
+            assertTrue(schedule.isActivated)
+            val active = checkNotNull(schedule.active)
+            assertTrue(active.isValueUnrepresentable)
+            assertNull(active.value)
+            assertEquals("scheduled", active.variant)
+            assertEquals(ResolveReason.RESOLVE_REASON_MATCH, active.resolveReason)
+            val stored = checkNotNull(schedule.stored)
+            assertFalse(stored.isValueUnrepresentable)
+            assertEquals(Value.Structure(mapOf("value" to Value.Integer(2))), stored.value)
+            val welcome = flags.getValue("welcome").active
+            assertEquals(Value.Structure(mapOf("value" to Value.Boolean(true))), welcome?.value)
         } finally {
             provider.shutdown()
         }
