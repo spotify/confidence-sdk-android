@@ -1,24 +1,24 @@
-public final class com/spotify/confidence/openfeature/debug/FlagObservation {
+public final class com/spotify/confidence/openfeature/FlagObservation {
 	public final fun getResolveReason ()Lcom/spotify/confidence/ResolveReason;
 	public final fun getValue ()Ldev/openfeature/kotlin/sdk/Value;
 	public final fun getVariant ()Ljava/lang/String;
 }
 
-public final class com/spotify/confidence/openfeature/debug/FlagSnapshot {
+public final class com/spotify/confidence/openfeature/FlagSnapshot {
 	public final fun getFlags ()Ljava/util/Map;
 }
 
-public final class com/spotify/confidence/openfeature/debug/FlagSnapshotEntry {
-	public final fun getActive ()Lcom/spotify/confidence/openfeature/debug/FlagObservation;
-	public final fun getStored ()Lcom/spotify/confidence/openfeature/debug/FlagObservation;
+public final class com/spotify/confidence/openfeature/FlagSnapshotEntry {
+	public final fun getActive ()Lcom/spotify/confidence/openfeature/FlagObservation;
+	public final fun getStored ()Lcom/spotify/confidence/openfeature/FlagObservation;
 	public final fun isActive ()Z
 }
 
-public final class com/spotify/confidence/openfeature/debug/ProviderDebug {
-	public final fun listFlags (Lkotlin/coroutines/Continuation;)Ljava/lang/Object;
+public final class com/spotify/confidence/openfeature/ProviderDebug {
+	public final fun listFlags-IoAF18A (Lkotlin/coroutines/Continuation;)Ljava/lang/Object;
 }
 
-public final class com/spotify/confidence/openfeature/debug/ProviderDebugKt {
-	public static final fun debug (Lcom/spotify/confidence/openfeature/ConfidenceFeatureProvider;)Lcom/spotify/confidence/openfeature/debug/ProviderDebug;
+public final class com/spotify/confidence/openfeature/ProviderDebugKt {
+	public static final fun debug (Lcom/spotify/confidence/openfeature/ConfidenceFeatureProvider;)Lcom/spotify/confidence/openfeature/ProviderDebug;
 }
 

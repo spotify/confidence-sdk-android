@@ -1,13 +1,13 @@
 @file:OptIn(ExperimentalTime::class)
 
-package com.spotify.confidence.openfeature.debug
+package com.spotify.confidence.openfeature
 
 import com.spotify.confidence.Confidence
 import com.spotify.confidence.ConfidenceValue
 import com.spotify.confidence.ResolveReason
 import com.spotify.confidence.client.ResolvedFlag
-import com.spotify.confidence.openfeature.ConfidenceFeatureProvider
 import dev.openfeature.kotlin.sdk.Value
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
 import java.lang.reflect.InvocationTargetException
@@ -19,8 +19,16 @@ import kotlin.time.Instant
 fun ConfidenceFeatureProvider.debug(): ProviderDebug = ProviderDebug(this)
 
 class ProviderDebug internal constructor(private val provider: ConfidenceFeatureProvider) {
-    /** Reads the stored and activated resolutions without evaluating flags or recording exposure. */
-    suspend fun listFlags(): FlagSnapshot = withContext(Dispatchers.IO) {
+    /** Reads local resolutions without evaluation or exposure. Reports inspection errors as a failed result. */
+    suspend fun listFlags(): Result<FlagSnapshot> = try {
+        Result.success(withContext(Dispatchers.IO) { readSnapshot() })
+    } catch (e: CancellationException) {
+        throw e
+    } catch (e: Throwable) {
+        Result.failure(e)
+    }
+
+    private fun readSnapshot(): FlagSnapshot {
         val confidence = confidenceForDebug.invokeBridge(provider) as Confidence
 
         @Suppress("UNCHECKED_CAST")
@@ -29,7 +37,7 @@ class ProviderDebug internal constructor(private val provider: ConfidenceFeature
         val (storedFlags, activeFlags) = resolutions
         val stored = storedFlags.toObservations()
         val active = activeFlags.toObservations()
-        FlagSnapshot((stored.keys + active.keys).associateWith { FlagSnapshotEntry(stored[it], active[it]) })
+        return FlagSnapshot((stored.keys + active.keys).associateWith { FlagSnapshotEntry(stored[it], active[it]) })
     }
 }
 

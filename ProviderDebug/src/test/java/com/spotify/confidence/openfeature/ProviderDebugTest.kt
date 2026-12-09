@@ -1,4 +1,4 @@
-package com.spotify.confidence.openfeature.debug
+package com.spotify.confidence.openfeature
 
 import android.content.Context
 import com.spotify.confidence.Confidence
@@ -8,7 +8,6 @@ import com.spotify.confidence.FlagResolution
 import com.spotify.confidence.LoggingLevel
 import com.spotify.confidence.ResolveReason
 import com.spotify.confidence.client.ResolvedFlag
-import com.spotify.confidence.openfeature.ConfidenceFeatureProvider
 import dev.openfeature.kotlin.sdk.Value
 import kotlinx.coroutines.CoroutineDispatcher
 import kotlinx.coroutines.ExperimentalCoroutinesApi
@@ -32,6 +31,7 @@ import org.mockito.kotlin.any
 import org.mockito.kotlin.mock
 import org.mockito.kotlin.whenever
 import java.io.File
+import java.util.Date
 
 @OptIn(ExperimentalCoroutinesApi::class)
 class ProviderDebugTest {
@@ -55,14 +55,14 @@ class ProviderDebugTest {
             val metadataBytes = metadataFile.readBytes().toList()
 
             val debug = provider.debug()
-            val entry = debug.listFlags().flags.getValue("example-flag")
+            val entry = debug.listFlags().getOrThrow().flags.getValue("example-flag")
             assertNull(entry.active)
             assertFalse(entry.isActive)
             assertEquals(Value.Structure(mapOf("value" to Value.Integer(5))), entry.stored?.value)
-            assertNull(debug.listFlags().flags.getValue("example-flag").active)
+            assertNull(debug.listFlags().getOrThrow().flags.getValue("example-flag").active)
 
             confidence.activate()
-            assertTrue(debug.listFlags().flags.getValue("example-flag").isActive)
+            assertTrue(debug.listFlags().getOrThrow().flags.getValue("example-flag").isActive)
             advanceUntilIdle()
             assertNull(withTimeoutOrNull(1) { provider.observe().first() })
             assertEquals(0, server.requestCount)
@@ -90,7 +90,7 @@ class ProviderDebugTest {
                 )
             )
 
-            val flags = provider.debug().listFlags().flags
+            val flags = provider.debug().listFlags().getOrThrow().flags
             assertEquals(setOf("removed", "changed", "new"), flags.keys)
             assertNull(flags.getValue("removed").stored)
             assertTrue(flags.getValue("removed").isActive)
@@ -108,7 +108,7 @@ class ProviderDebugTest {
             assertEquals(Value.Structure(mapOf("value" to Value.Integer(1))), changed.active?.value)
 
             confidence.activate()
-            val activated = provider.debug().listFlags().flags
+            val activated = provider.debug().listFlags().getOrThrow().flags
             assertTrue(activated.getValue("new").isActive)
             assertNull(checkNotNull(activated.getValue("new").active).value)
             assertFalse("removed" in activated)
@@ -122,15 +122,29 @@ class ProviderDebugTest {
     fun `inspection reports corrupt storage without deleting it`() = runTest {
         val (_, provider) = createProvider(StandardTestDispatcher(testScheduler))
         try {
-            assertTrue(provider.debug().listFlags().flags.isEmpty())
+            assertTrue(provider.debug().listFlags().getOrThrow().flags.isEmpty())
             flagsFile.writeText("not JSON")
             metadataFile.writeText("""{"lastFetchedAtMillis":1234}""")
 
-            val failure = runCatching { provider.debug().listFlags() }.exceptionOrNull()
+            val failure = provider.debug().listFlags().exceptionOrNull()
             assertTrue("Expected a decode failure, got $failure", failure is SerializationException)
 
             assertEquals("not JSON", flagsFile.readText())
             assertEquals("""{"lastFetchedAtMillis":1234}""", metadataFile.readText())
+        } finally {
+            provider.shutdown()
+        }
+    }
+
+    @Test
+    fun `inspection returns a conversion failure for an unsupported value`() = runTest {
+        val (_, provider) = createProvider(StandardTestDispatcher(testScheduler))
+        try {
+            store(flag("example-flag", ConfidenceValue.Date(Date(0))))
+
+            val failure = provider.debug().listFlags().exceptionOrNull()
+
+            assertEquals("A date-only flag value cannot be represented as an OpenFeature instant", failure?.message)
         } finally {
             provider.shutdown()
         }
