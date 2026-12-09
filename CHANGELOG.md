@@ -1,5 +1,17 @@
 # Changelog
 
+## [0.6.13](https://github.com/spotify/confidence-sdk-android/compare/0.6.12...0.6.13) (2026-12-09)
+
+
+### 🐛 Bug Fixes
+
+* run PR title lint on pull_request event ([ddbdb16](https://github.com/spotify/confidence-sdk-android/commit/ddbdb16497c06284f6995a209a28ad77932a4443))
+
+
+### ✨ New Features
+
+* add optional provider flag inspection ([#272](https://github.com/spotify/confidence-sdk-android/issues/272)) ([377800b](https://github.com/spotify/confidence-sdk-android/commit/377800b621e0c2f357d71475ca87bdfe3beec74d))
+
 ## [0.6.12](https://github.com/spotify/confidence-sdk-android/compare/0.6.11...0.6.12) (2026-12-02)
 
 
