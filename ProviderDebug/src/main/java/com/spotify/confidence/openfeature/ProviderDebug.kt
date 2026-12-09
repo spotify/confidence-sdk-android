@@ -15,11 +15,25 @@ import java.lang.reflect.Method
 import kotlin.time.ExperimentalTime
 import kotlin.time.Instant
 
-/** Returns a handle for inspecting this provider's local flag resolutions. */
+/**
+ * Returns a handle for inspecting this provider's local flags. This extension is available only with the
+ * optional `openfeature-provider-android-debug` artifact, which must match the provider version.
+ */
 fun ConfidenceFeatureProvider.debug(): ProviderDebug = ProviderDebug(this)
 
+/**
+ * A read-only inspection handle that retains the provider. Each call to [listFlags] takes a fresh snapshot
+ * rather than reusing data captured when the handle was created.
+ */
 class ProviderDebug internal constructor(private val provider: ConfidenceFeatureProvider) {
-    /** Reads local resolutions without evaluation or exposure. Reports inspection errors as a failed result. */
+    /**
+     * Reads the persisted and activated flag resolutions on an I/O dispatcher. This does not fetch,
+     * activate, evaluate, apply, or record exposure, and does not repair an unreadable cache.
+     *
+     * @return A successful snapshot, including an empty one if neither source contains flags, or a failure
+     * if inspection cannot complete. A failure is not treated as an empty snapshot.
+     * @throws CancellationException If the calling coroutine is cancelled.
+     */
     suspend fun listFlags(): Result<FlagSnapshot> = try {
         Result.success(withContext(Dispatchers.IO) { readSnapshot() })
     } catch (e: CancellationException) {
@@ -41,12 +55,33 @@ class ProviderDebug internal constructor(private val provider: ConfidenceFeature
     }
 }
 
+/**
+ * A detached view of locally available flags, not a complete catalog of configured flags.
+ *
+ * @property flags The union of stored and activated flags, keyed by flag name rather than by value path.
+ */
 class FlagSnapshot internal constructor(val flags: Map<String, FlagSnapshotEntry>)
 
+/**
+ * Independent observations for one flag. A later fetch can change or remove the stored observation
+ * without changing the active observation until the provider activates again.
+ *
+ * @property stored The observation in persistent storage, or `null` if the flag is absent there.
+ * @property active The observation in the resolution currently used for evaluation, or `null` if absent.
+ */
 class FlagSnapshotEntry internal constructor(val stored: FlagObservation?, val active: FlagObservation?) {
+    /** Whether the activated resolution contains the flag, even if it has no value. */
     val isActive: Boolean get() = active != null
 }
 
+/**
+ * A flag in one local resolution, before evaluation or caller defaults are applied.
+ *
+ * @property value The raw OpenFeature value. The cache represents a missing value and an empty top-level
+ * structure identically, so both are reported as Kotlin `null`. Explicit [Value.Null] inside a structure is preserved.
+ * @property variant The variant identifier recorded in this resolution.
+ * @property resolveReason The reason recorded in this resolution, not recomputed against the current context.
+ */
 class FlagObservation internal constructor(val value: Value?, val variant: String, val resolveReason: ResolveReason)
 
 private val confidenceForDebug by lazy { ConfidenceFeatureProvider::class.java.debugMethod("confidenceForDebug") }
