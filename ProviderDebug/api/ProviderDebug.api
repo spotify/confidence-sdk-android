@@ -1,17 +1,23 @@
 public final class com/spotify/confidence/openfeature/FlagObservation {
+	public fun equals (Ljava/lang/Object;)Z
 	public final fun getResolveReason ()Lcom/spotify/confidence/ResolveReason;
 	public final fun getValue ()Ldev/openfeature/kotlin/sdk/Value;
 	public final fun getVariant ()Ljava/lang/String;
+	public fun hashCode ()I
 	public final fun isValueUnrepresentable ()Z
 }
 
 public final class com/spotify/confidence/openfeature/FlagSnapshot {
+	public fun equals (Ljava/lang/Object;)Z
 	public final fun getFlags ()Ljava/util/Map;
+	public fun hashCode ()I
 }
 
 public final class com/spotify/confidence/openfeature/FlagSnapshotEntry {
+	public fun equals (Ljava/lang/Object;)Z
 	public final fun getActive ()Lcom/spotify/confidence/openfeature/FlagObservation;
 	public final fun getStored ()Lcom/spotify/confidence/openfeature/FlagObservation;
+	public fun hashCode ()I
 	public final fun isActivated ()Z
 }
 

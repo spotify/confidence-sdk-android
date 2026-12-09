@@ -22,6 +22,7 @@ import kotlinx.serialization.json.Json
 import okhttp3.mockwebserver.MockWebServer
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
+import org.junit.Assert.assertNotEquals
 import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Rule
@@ -44,6 +45,42 @@ class ProviderDebugTest {
     private val flagsFile get() = File(directory.root, "confidence_flags_cache.json")
     private val metadataFile get() = File(directory.root, "confidence_flags_cache_metadata.json")
     private val applyFile get() = File(directory.root, "confidence_apply_cache.json")
+
+    @Test
+    fun `snapshot equality and hashing ignore flag and structure key order`() {
+        fun snapshot(values: Map<String, Value>, reverse: Boolean): FlagSnapshot {
+            val observation = FlagObservation(Value.Structure(values), false, "on", ResolveReason.RESOLVE_REASON_MATCH)
+            val entries = listOf(
+                "first" to FlagSnapshotEntry(observation, null),
+                "second" to FlagSnapshotEntry(null, observation)
+            )
+            return FlagSnapshot((if (reverse) entries.reversed() else entries).toMap())
+        }
+
+        val a = snapshot(linkedMapOf("number" to Value.Integer(1), "enabled" to Value.Boolean(true)), reverse = false)
+        val b = snapshot(linkedMapOf("enabled" to Value.Boolean(true), "number" to Value.Integer(1)), reverse = true)
+
+        assertEquals(a, b)
+        assertEquals(a.hashCode(), b.hashCode())
+    }
+
+    @Test
+    fun `observation equality includes value presence and resolver metadata`() {
+        val match = ResolveReason.RESOLVE_REASON_MATCH
+        val observation = FlagObservation(null, false, "on", match)
+
+        assertNotEquals(observation, FlagObservation(Value.Null, false, "on", match))
+        assertNotEquals(observation, FlagObservation(null, true, "on", match))
+        assertNotEquals(observation, FlagObservation(null, false, "off", match))
+        assertNotEquals(observation, FlagObservation(null, false, "on", ResolveReason.RESOLVE_REASON_NO_SEGMENT_MATCH))
+    }
+
+    @Test
+    fun `snapshot entry equality distinguishes stored and active observations`() {
+        val observation = FlagObservation(Value.Boolean(true), false, "on", ResolveReason.RESOLVE_REASON_MATCH)
+
+        assertNotEquals(FlagSnapshotEntry(observation, null), FlagSnapshotEntry(null, observation))
+    }
 
     @Test
     fun `inspection lists stored flags without activating or recording exposure`() = runTest {

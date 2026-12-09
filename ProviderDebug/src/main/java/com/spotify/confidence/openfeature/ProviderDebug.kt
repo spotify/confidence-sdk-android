@@ -58,10 +58,15 @@ class ProviderDebug internal constructor(private val provider: ConfidenceFeature
 
 /**
  * A detached view of locally available flags, not a complete catalog of configured flags.
+ * Snapshots compare by their flag entries, regardless of map iteration order.
  *
  * @property flags The union of stored and activated flags, keyed by flag name rather than by value path.
  */
-class FlagSnapshot internal constructor(val flags: Map<String, FlagSnapshotEntry>)
+class FlagSnapshot internal constructor(val flags: Map<String, FlagSnapshotEntry>) {
+    override fun equals(other: Any?): Boolean = other is FlagSnapshot && flags == other.flags
+
+    override fun hashCode(): Int = flags.hashCode()
+}
 
 /**
  * Independent observations for one flag. A later fetch can change or remove the stored observation
@@ -73,6 +78,11 @@ class FlagSnapshot internal constructor(val flags: Map<String, FlagSnapshotEntry
 class FlagSnapshotEntry internal constructor(val stored: FlagObservation?, val active: FlagObservation?) {
     /** Whether the activated resolution contains the flag, even if it has no value. */
     val isActivated: Boolean get() = active != null
+
+    override fun equals(other: Any?): Boolean = other is FlagSnapshotEntry &&
+        stored == other.stored && active == other.active
+
+    override fun hashCode(): Int = 31 * stored.hashCode() + active.hashCode()
 }
 
 /**
@@ -90,7 +100,20 @@ class FlagObservation internal constructor(
     val isValueUnrepresentable: Boolean,
     val variant: String,
     val resolveReason: ResolveReason
-)
+) {
+    override fun equals(other: Any?): Boolean = other is FlagObservation &&
+        value == other.value &&
+        isValueUnrepresentable == other.isValueUnrepresentable &&
+        variant == other.variant &&
+        resolveReason == other.resolveReason
+
+    override fun hashCode(): Int {
+        var result = value.hashCode()
+        result = 31 * result + isValueUnrepresentable.hashCode()
+        result = 31 * result + variant.hashCode()
+        return 31 * result + resolveReason.hashCode()
+    }
+}
 
 private val confidenceForDebug by lazy { ConfidenceFeatureProvider::class.java.debugMethod("confidenceForDebug") }
 private val readFlagResolutionsForDebug by lazy { Confidence::class.java.debugMethod("readFlagResolutionsForDebug") }
