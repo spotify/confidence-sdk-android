@@ -60,6 +60,7 @@ openFeatureSDK = { group = "dev.openfeature", name = "kotlin-sdk", version.ref =
 uiTestManifest = { group = "androidx.compose.ui", name = "ui-test-manifest", version.ref = "composeUi" }
 mockk = { group = "io.mockk", name = "mockk", version.ref = "mockk" }
 protobufJava = { group = "com.google.protobuf", name = "protobuf-java", version.ref = "protobuf" }
+protobufJavaUtil = { group = "com.google.protobuf", name = "protobuf-java-util", version.ref = "protobuf" }
 protoc = { group = "com.google.protobuf", name = "protoc", version.ref = "protobuf" }
 
 [plugins]

@@ -18,7 +18,7 @@ import okhttp3.Response
 import java.util.Date
 
 internal interface ApplyFlagsInteractor {
-    suspend fun invoke(request: ApplyFlagsRequest, extraHeaders: Map<String, String> = emptyMap()): Response
+    suspend fun invoke(request: ApplyFlagsRequest): Response
 }
 
 internal class ApplyFlagsInteractorImpl(
@@ -35,18 +35,13 @@ internal class ApplyFlagsInteractorImpl(
             "application/json"
         )
     }
-    override suspend fun invoke(request: ApplyFlagsRequest, extraHeaders: Map<String, String>): Response =
+    override suspend fun invoke(request: ApplyFlagsRequest): Response =
         withContext(dispatcher) {
-            val requestBuilder = Request.Builder()
+            val httpRequest = Request.Builder()
                 .url(baseUrl.applyEndpoint())
                 .headers(headers)
                 .post(Json.encodeToString(request).toRequestBody())
-
-            for ((key, value) in extraHeaders) {
-                requestBuilder.addHeader(key, value)
-            }
-
-            val httpRequest = requestBuilder.build()
+                .build()
 
             return@withContext httpClient.newCall(httpRequest).await()
         }
