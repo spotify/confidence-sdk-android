@@ -11,71 +11,44 @@ internal class Telemetry(
     private val sdkId: String,
     @Volatile var library: Library,
     private val sdkVersion: String,
-    private val disabled: Boolean = false,
     private val maxBufferBytes: Int = DEFAULT_MAX_BUFFER_BYTES
 ) {
     private val lock = Any()
-    private val traces = ArrayDeque<Pair<JsonObject, Int>>()
+    private val traces = ArrayDeque<Trace>()
     private var bufferBytes = 0
 
-    // Receives the Monitoring JSON of each flushed batch. Without it, overflow drops the oldest traces.
+    // Receives the Monitoring JSON of each flushed batch. Null means telemetry is disabled.
     @Volatile var onFlush: ((JsonObject) -> Unit)? = null
 
     val sdk: Sdk = Sdk(sdkId, sdkVersion)
 
     fun trackEvaluation(reason: EvaluationReason, errorCode: EvaluationErrorCode) {
-        add(
-            buildJsonObject {
-                put("id", TraceId.FLAG_EVALUATION.value)
-                put(
-                    "evaluationTrace",
-                    buildJsonObject {
-                        put("reason", reason.value)
-                        put("errorCode", errorCode.value)
-                    }
-                )
-            }
-        )
+        add(EvaluationTrace(reason, errorCode))
     }
 
     fun trackResolveLatency(durationMs: Long, status: RequestStatus) {
-        add(
-            buildJsonObject {
-                put("id", TraceId.RESOLVE_LATENCY.value)
-                put(
-                    "requestTrace",
-                    buildJsonObject {
-                        put("millisecondDuration", durationMs.toString())
-                        put("status", status.value)
-                    }
-                )
-            }
-        )
+        add(ResolveLatencyTrace(durationMs, status))
     }
 
     // Flushes before the trace that would cross the cap, so a batch overshoots by at most one trace.
-    private fun add(trace: JsonObject) {
-        if (disabled) return
+    private fun add(trace: Trace) {
+        val handler = onFlush ?: return
         // +1 for the separating comma in the uploaded array
-        val size = trace.toString().toByteArray(Charsets.UTF_8).size + 1
-        val flushHandler = onFlush
-        var batch: JsonObject? = null
-        synchronized(lock) {
-            if (bufferBytes + size > maxBufferBytes && traces.isNotEmpty()) {
-                if (flushHandler != null) {
-                    batch = drainLocked()
-                } else {
-                    while (traces.isNotEmpty() && bufferBytes + size > maxBufferBytes) {
-                        bufferBytes -= traces.removeFirst().second
-                    }
-                }
-            }
-            traces.addLast(trace to size)
+        val size = trace.jsonSize + 1
+        val batch = synchronized(lock) {
+            val full = if (bufferBytes + size > maxBufferBytes) drainLocked() else null
+            traces.addLast(trace)
             bufferBytes += size
+            full
         }
-        batch?.let { flushHandler?.invoke(it) }
+        batch?.let(handler)
     }
 
+    /**
+     * Uploads buffered traces. Called after each resolve and apply, on [Confidence.flush] and on stop.
+     * Evaluation traces recorded after the last of these wait for the next one and are lost if the
+     * process dies first. The upload is fire-and-forget: stop does not wait for it.
+     */
     fun flush() {
         val handler = onFlush ?: return
         snapshot()?.let(handler)
@@ -85,7 +58,7 @@ internal class Telemetry(
 
     private fun drainLocked(): JsonObject? {
         if (traces.isEmpty()) return null
-        val drained = traces.map { it.first }
+        val drained = traces.map { it.toJson() }
         traces.clear()
         bufferBytes = 0
         return buildJsonObject {
@@ -191,4 +164,64 @@ internal class Telemetry(
         PROVIDER_FATAL(7),
         GENERAL(8)
     }
+
+    private sealed interface Trace {
+        // Exact byte length of toJson().toString(); every field is numeric, so no encoding is needed.
+        val jsonSize: Int
+        fun toJson(): JsonObject
+    }
+
+    private data class EvaluationTrace(
+        val reason: EvaluationReason,
+        val errorCode: EvaluationErrorCode
+    ) : Trace {
+        override val jsonSize: Int
+            get() = EVALUATION_OVERHEAD + digits(reason.value.toLong()) + digits(errorCode.value.toLong())
+
+        override fun toJson() = buildJsonObject {
+            put("id", TraceId.FLAG_EVALUATION.value)
+            put(
+                "evaluationTrace",
+                buildJsonObject {
+                    put("reason", reason.value)
+                    put("errorCode", errorCode.value)
+                }
+            )
+        }
+    }
+
+    private data class ResolveLatencyTrace(
+        val durationMs: Long,
+        val status: RequestStatus
+    ) : Trace {
+        override val jsonSize: Int
+            get() = RESOLVE_LATENCY_OVERHEAD + digits(durationMs) + digits(status.value.toLong())
+
+        // uint64 is encoded as a string in proto3 JSON
+        override fun toJson() = buildJsonObject {
+            put("id", TraceId.RESOLVE_LATENCY.value)
+            put(
+                "requestTrace",
+                buildJsonObject {
+                    put("millisecondDuration", durationMs.toString())
+                    put("status", status.value)
+                }
+            )
+        }
+    }
+}
+
+private val EVALUATION_OVERHEAD =
+    """{"id":${Telemetry.TraceId.FLAG_EVALUATION.value},"evaluationTrace":{"reason":,"errorCode":}}""".length
+private val RESOLVE_LATENCY_OVERHEAD =
+    """{"id":${Telemetry.TraceId.RESOLVE_LATENCY.value},"requestTrace":{"millisecondDuration":"","status":}}""".length
+
+private fun digits(value: Long): Int {
+    var n = if (value < 0) 2 else 1
+    var v = kotlin.math.abs(value)
+    while (v >= 10) {
+        v /= 10
+        n++
+    }
+    return n
 }

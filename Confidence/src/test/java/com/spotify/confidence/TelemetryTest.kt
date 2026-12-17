@@ -14,6 +14,7 @@ import kotlinx.coroutines.test.UnconfinedTestDispatcher
 import kotlinx.coroutines.test.runTest
 import kotlinx.serialization.json.Json
 import kotlinx.serialization.json.JsonObject
+import kotlinx.serialization.json.jsonArray
 import kotlinx.serialization.json.jsonObject
 import kotlinx.serialization.json.jsonPrimitive
 import okhttp3.HttpUrl.Companion.toHttpUrl
@@ -38,6 +39,9 @@ private fun decodeMonitoring(json: JsonObject?): Monitoring {
     requireNotNull(json) { "Expected non-null telemetry snapshot" }
     return Monitoring.newBuilder().also { JsonFormat.parser().merge(json.toString(), it) }.build()
 }
+
+private fun enabledTelemetry(library: Telemetry.Library = Telemetry.Library.CONFIDENCE) =
+    Telemetry("test-sdk", library, "1.0.0").apply { onFlush = {} }
 
 class TelemetryTest {
 
@@ -189,13 +193,13 @@ class TelemetryTest {
 
     @Test
     fun testEncodedHeaderValueReturnsNullWhenEmpty() {
-        val telemetry = Telemetry("test-sdk", Telemetry.Library.CONFIDENCE, "1.0.0")
+        val telemetry = enabledTelemetry()
         assertNull(telemetry.snapshot())
     }
 
     @Test
     fun testSnapshotAndClear() {
-        val telemetry = Telemetry("test-sdk", Telemetry.Library.CONFIDENCE, "1.0.0")
+        val telemetry = enabledTelemetry()
         telemetry.trackEvaluation(
             Telemetry.EvaluationReason.TARGETING_MATCH,
             Telemetry.EvaluationErrorCode.UNSPECIFIED
@@ -210,7 +214,7 @@ class TelemetryTest {
 
     @Test
     fun testEvaluationTraceRoundTrip() {
-        val telemetry = Telemetry("test-sdk", Telemetry.Library.CONFIDENCE, "1.0.0")
+        val telemetry = enabledTelemetry()
         telemetry.trackEvaluation(
             Telemetry.EvaluationReason.TARGETING_MATCH,
             Telemetry.EvaluationErrorCode.UNSPECIFIED
@@ -237,7 +241,7 @@ class TelemetryTest {
 
     @Test
     fun testResolveLatencyRoundTrip() {
-        val telemetry = Telemetry("test-sdk", Telemetry.Library.CONFIDENCE, "2.0.0")
+        val telemetry = Telemetry("test-sdk", Telemetry.Library.CONFIDENCE, "2.0.0").apply { onFlush = {} }
         telemetry.trackResolveLatency(142, Telemetry.RequestStatus.SUCCESS)
 
         val monitoring = decodeMonitoring(telemetry.snapshot())
@@ -259,7 +263,7 @@ class TelemetryTest {
 
     @Test
     fun testOpenFeatureLibraryRoundTrip() {
-        val telemetry = Telemetry("test-sdk", Telemetry.Library.OPEN_FEATURE, "3.0.0")
+        val telemetry = Telemetry("test-sdk", Telemetry.Library.OPEN_FEATURE, "3.0.0").apply { onFlush = {} }
         telemetry.trackEvaluation(
             Telemetry.EvaluationReason.ERROR,
             Telemetry.EvaluationErrorCode.FLAG_NOT_FOUND
@@ -278,7 +282,7 @@ class TelemetryTest {
 
     @Test
     fun testMultipleTracesRoundTrip() {
-        val telemetry = Telemetry("test-sdk", Telemetry.Library.CONFIDENCE, "1.0.0")
+        val telemetry = enabledTelemetry()
         telemetry.trackResolveLatency(100, Telemetry.RequestStatus.SUCCESS)
         telemetry.trackResolveLatency(500, Telemetry.RequestStatus.TIMEOUT)
         telemetry.trackEvaluation(
@@ -313,7 +317,7 @@ class TelemetryTest {
 
     @Test
     fun testResolveLatencyErrorStatus() {
-        val telemetry = Telemetry("test-sdk", Telemetry.Library.CONFIDENCE, "1.0.0")
+        val telemetry = enabledTelemetry()
         telemetry.trackResolveLatency(250, Telemetry.RequestStatus.ERROR)
 
         val monitoring = decodeMonitoring(telemetry.snapshot())
@@ -431,7 +435,7 @@ class TelemetryTest {
         )
 
         for (case in cases) {
-            val telemetry = Telemetry("test-sdk", Telemetry.Library.CONFIDENCE, "1.0.0")
+            val telemetry = enabledTelemetry()
             telemetry.trackEvaluation(case.reason, case.errorCode)
 
             val monitoring = decodeMonitoring(telemetry.snapshot())
@@ -472,6 +476,7 @@ class TelemetryTest {
         )
 
         assertEquals(Telemetry.Library.CONFIDENCE, confidence.telemetry.library)
+        confidence.telemetry.onFlush = {}
 
         val method = confidence.javaClass.getDeclaredMethod("setTelemetryLibraryOpenFeature")
         method.isAccessible = true
@@ -526,7 +531,7 @@ class TelemetryTest {
 
     @Test
     fun testConcurrentWrites() {
-        val telemetry = Telemetry("test-sdk", Telemetry.Library.CONFIDENCE, "1.0.0")
+        val telemetry = enabledTelemetry()
         val threadCount = 10
         val iterationsPerThread = 100
         val executor = Executors.newFixedThreadPool(threadCount)
@@ -572,26 +577,39 @@ class TelemetryTest {
     }
 
     @Test
-    fun testDropsOldestWithoutFlushHandler() {
-        val telemetry = Telemetry("test-sdk", Telemetry.Library.CONFIDENCE, "1.0.0", maxBufferBytes = 64 * 2)
-        telemetry.trackResolveLatency(1, Telemetry.RequestStatus.SUCCESS)
-        telemetry.trackResolveLatency(2, Telemetry.RequestStatus.SUCCESS)
-        telemetry.trackResolveLatency(3, Telemetry.RequestStatus.SUCCESS)
-
-        val traces = decodeMonitoring(telemetry.snapshot()).getLibraryTraces(0).tracesList
-        assertEquals(listOf(2L, 3L), traces.map { it.requestTrace.millisecondDuration })
+    fun testComputedSizeMatchesSerializedJson() {
+        fun traceBytes(track: (Telemetry) -> Unit): Int {
+            val probe = enabledTelemetry()
+            track(probe)
+            val trace = probe.snapshot()!!["libraryTraces"]!!.jsonArray[0].jsonObject["traces"]!!.jsonArray[0]
+            return trace.toString().toByteArray().size + 1
+        }
+        val shapes = listOf<(Telemetry) -> Unit>(
+            { it.trackResolveLatency(1234567890123, Telemetry.RequestStatus.OFFLINE) },
+            { it.trackEvaluation(Telemetry.EvaluationReason.ERROR, Telemetry.EvaluationErrorCode.GENERAL) }
+        )
+        for (track in shapes) {
+            // Two traces fit exactly at the cap; a third triggers a flush of the first two.
+            val telemetry = Telemetry("test-sdk", Telemetry.Library.CONFIDENCE, "1.0.0", maxBufferBytes = traceBytes(track) * 2)
+            val batches = mutableListOf<JsonObject>()
+            telemetry.onFlush = { batches.add(it) }
+            repeat(2) { track(telemetry) }
+            assertEquals(0, batches.size)
+            track(telemetry)
+            assertEquals(2, decodeMonitoring(batches.single()).getLibraryTraces(0).tracesCount)
+        }
     }
 
     @Test
-    fun testDisabledSkipsCollection() {
-        val telemetry = Telemetry("test-sdk", Telemetry.Library.CONFIDENCE, "1.0.0", disabled = true)
+    fun testNoFlushHandlerSkipsCollection() {
+        val telemetry = Telemetry("test-sdk", Telemetry.Library.CONFIDENCE, "1.0.0")
         telemetry.trackResolveLatency(1, Telemetry.RequestStatus.SUCCESS)
         assertNull(telemetry.snapshot())
     }
 
     @Test
     fun testConcurrentWritesAndReads() {
-        val telemetry = Telemetry("test-sdk", Telemetry.Library.CONFIDENCE, "1.0.0")
+        val telemetry = enabledTelemetry()
         val threadCount = 5
         val iterationsPerThread = 50
         val executor = Executors.newFixedThreadPool(threadCount * 2)
@@ -636,7 +654,7 @@ class TelemetryTest {
         mockWebServer.start()
         try {
             mockWebServer.enqueue(MockResponse().setResponseCode(200))
-            val telemetry = Telemetry("test-sdk", Telemetry.Library.CONFIDENCE, "1.0.0")
+            val telemetry = enabledTelemetry()
             val uploader = TelemetryUploader(
                 clientSecret = "secret",
                 httpClient = OkHttpClient(),
@@ -667,7 +685,7 @@ class TelemetryTest {
         mockWebServer.start()
         try {
             mockWebServer.enqueue(MockResponse().setResponseCode(200))
-            val telemetry = Telemetry("test-sdk", Telemetry.Library.CONFIDENCE, "1.0.0")
+            val telemetry = enabledTelemetry()
             val batches = mutableListOf<JsonObject>()
             telemetry.onFlush = { batches.add(it) }
             telemetry.trackResolveLatency(1, Telemetry.RequestStatus.SUCCESS)

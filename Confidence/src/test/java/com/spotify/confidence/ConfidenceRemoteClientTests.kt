@@ -1029,7 +1029,8 @@ internal class ConfidenceRemoteClientTests {
 
     @Test
     fun testCancelledResolveDoesNotTrackTelemetry() = runTest {
-        val telemetry = Telemetry("", Telemetry.Library.CONFIDENCE, "")
+        var flushed: kotlinx.serialization.json.JsonObject? = null
+        val telemetry = Telemetry("", Telemetry.Library.CONFIDENCE, "").apply { onFlush = { flushed = it } }
         mockWebServer.enqueue(
             MockResponse()
                 .setResponseCode(200)
@@ -1062,13 +1063,14 @@ internal class ConfidenceRemoteClientTests {
         delay(100)
         assertNull(
             "Cancelled resolve should not produce a telemetry trace",
-            telemetry.snapshot()
+            flushed ?: telemetry.snapshot()
         )
     }
 
     @Test
     fun testSuccessfulResolveTracksTelemetry() = runTest {
-        val tel = Telemetry("", Telemetry.Library.CONFIDENCE, "")
+        var flushed: kotlinx.serialization.json.JsonObject? = null
+        val tel = Telemetry("", Telemetry.Library.CONFIDENCE, "").apply { onFlush = { flushed = it } }
         mockWebServer.enqueue(
             MockResponse()
                 .setResponseCode(200)
@@ -1086,7 +1088,7 @@ internal class ConfidenceRemoteClientTests {
 
         resolver.resolve(listOf(), mapOf())
 
-        val headerValue = tel.snapshot()
+        val headerValue = flushed
         assertNotNull("Successful resolve should produce a telemetry trace", headerValue)
         val monitoring = Monitoring.newBuilder().also { JsonFormat.parser().merge(headerValue.toString(), it) }.build()
         val trace = monitoring.getLibraryTraces(0).getTraces(0)
@@ -1095,7 +1097,8 @@ internal class ConfidenceRemoteClientTests {
 
     @Test
     fun testFailedResolveTracksTelemetryAsError() = runTest {
-        val tel = Telemetry("", Telemetry.Library.CONFIDENCE, "")
+        var flushed: kotlinx.serialization.json.JsonObject? = null
+        val tel = Telemetry("", Telemetry.Library.CONFIDENCE, "").apply { onFlush = { flushed = it } }
         mockWebServer.enqueue(
             MockResponse().setResponseCode(500)
         )
@@ -1115,7 +1118,7 @@ internal class ConfidenceRemoteClientTests {
             // expected
         }
 
-        val headerValue = tel.snapshot()
+        val headerValue = flushed
         assertNotNull("Failed resolve should produce a telemetry trace", headerValue)
         val monitoring = Monitoring.newBuilder().also { JsonFormat.parser().merge(headerValue.toString(), it) }.build()
         val trace = monitoring.getLibraryTraces(0).getTraces(0)
@@ -1124,7 +1127,8 @@ internal class ConfidenceRemoteClientTests {
 
     @Test
     fun testOfflineResolveTracksTelemetryAsOffline() = runTest {
-        val tel = Telemetry("", Telemetry.Library.CONFIDENCE, "")
+        var flushed: kotlinx.serialization.json.JsonObject? = null
+        val tel = Telemetry("", Telemetry.Library.CONFIDENCE, "").apply { onFlush = { flushed = it } }
 
         val resolver = RemoteFlagResolver(
             clientSecret = "",
@@ -1151,7 +1155,7 @@ internal class ConfidenceRemoteClientTests {
             // expected
         }
 
-        val headerValue = tel.snapshot()
+        val headerValue = flushed
         assertNotNull(
             "Offline resolve should produce a telemetry trace",
             headerValue

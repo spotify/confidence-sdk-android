@@ -543,7 +543,8 @@ object ConfidenceFactory {
 
     /**
      * Create a Factory Confidence instance using a custom base URL for resolve and apply requests.
-     * The SDK appends `/v1/flags:resolve` and `/v1/flags:apply` to [resolveBaseUrl].
+     * The SDK appends `/v1/flags:resolve`, `/v1/flags:apply` and `/v1/telemetry:upload` to [resolveBaseUrl],
+     * so a proxy must forward all three or SDK telemetry is silently dropped.
      * Event tracking continues to use the Confidence events endpoint.
      */
     fun create(
@@ -571,7 +572,8 @@ object ConfidenceFactory {
 
     /**
      * Create a Factory Confidence instance using a custom base URL for resolve and apply requests.
-     * The SDK appends `/v1/flags:resolve` and `/v1/flags:apply` to [resolveBaseUrl].
+     * The SDK appends `/v1/flags:resolve`, `/v1/flags:apply` and `/v1/telemetry:upload` to [resolveBaseUrl],
+     * so a proxy must forward all three or SDK telemetry is silently dropped.
      * Event tracking continues to use the Confidence events endpoint.
      */
     fun create(
@@ -604,7 +606,7 @@ object ConfidenceFactory {
      *
      * @param visitorIdEnabled when false, the SDK does not read or write visitor ID preferences
      * or add a visitor ID to the context. A caller-provided ID in [initialContext] is preserved.
-     * @param resolveBaseUrl optional custom base URL for flag resolve and apply requests.
+     * @param resolveBaseUrl optional custom base URL for flag resolve, apply and telemetry upload requests.
      * @param eventFlushIntervalMillis periodic flush interval in milliseconds, or null to disable.
      */
     fun create(

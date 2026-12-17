@@ -79,7 +79,7 @@ internal class FlagResolveNetworkIntegrationTest {
 
         whenever(flagApplierClient.apply(any(), any())).thenReturn(Result.Success(Unit))
 
-        telemetry = Telemetry("test", Telemetry.Library.CONFIDENCE, "0.0.0")
+        telemetry = Telemetry("test", Telemetry.Library.CONFIDENCE, "0.0.0").apply { onFlush = {} }
         val flagResolver = RemoteFlagResolver(
             clientSecret = "test-secret",
             region = ConfidenceRegion.GLOBAL,
