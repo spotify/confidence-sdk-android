@@ -47,16 +47,11 @@ internal class RemoteFlagResolver(
 
         val response = withContext(dispatcher) {
             val jsonRequest = Json.encodeToString(request)
-            val requestBuilder = Request.Builder()
+            val httpRequest = Request.Builder()
                 .url(resolveBaseUrl.resolveEndpoint())
                 .headers(headers)
                 .post(jsonRequest.toRequestBody())
-
-            telemetry.encodedHeaderValue()?.let { headerValue ->
-                requestBuilder.addHeader(Telemetry.HEADER_NAME, headerValue)
-            }
-
-            val httpRequest = requestBuilder.build()
+                .build()
 
             val startTime = System.nanoTime()
             var status: Telemetry.RequestStatus? = Telemetry.RequestStatus.SUCCESS
@@ -85,6 +80,7 @@ internal class RemoteFlagResolver(
                     val elapsedMs = (System.nanoTime() - startTime) / 1_000_000
                     telemetry.trackResolveLatency(elapsedMs, status)
                 }
+                telemetry.flush()
             }
         }
 

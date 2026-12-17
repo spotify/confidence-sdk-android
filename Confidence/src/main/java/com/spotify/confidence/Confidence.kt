@@ -328,6 +328,7 @@ class Confidence internal constructor(
 
     override fun flush() {
         eventSenderEngine.flush()
+        telemetry.flush()
     }
 
     private val networkExceptionHandler by lazy {
@@ -473,6 +474,7 @@ class Confidence internal constructor(
         }
         if (parent == null) {
             eventSenderEngine.stop()
+            telemetry.flush()
         }
         coroutineScope.cancel()
     }
@@ -554,7 +556,8 @@ object ConfidenceFactory {
 
     /**
      * Create a Factory Confidence instance using a custom base URL for resolve and apply requests.
-     * The SDK appends `/v1/flags:resolve` and `/v1/flags:apply` to [resolveBaseUrl].
+     * The SDK appends `/v1/flags:resolve`, `/v1/flags:apply` and `/v1/telemetry:upload` to [resolveBaseUrl],
+     * so a proxy must forward all three or SDK telemetry is silently dropped.
      * Event tracking continues to use the Confidence events endpoint.
      */
     fun create(
@@ -582,7 +585,8 @@ object ConfidenceFactory {
 
     /**
      * Create a Factory Confidence instance using a custom base URL for resolve and apply requests.
-     * The SDK appends `/v1/flags:resolve` and `/v1/flags:apply` to [resolveBaseUrl].
+     * The SDK appends `/v1/flags:resolve`, `/v1/flags:apply` and `/v1/telemetry:upload` to [resolveBaseUrl],
+     * so a proxy must forward all three or SDK telemetry is silently dropped.
      * Event tracking continues to use the Confidence events endpoint.
      */
     fun create(
@@ -615,7 +619,7 @@ object ConfidenceFactory {
      *
      * @param visitorIdEnabled when false, the SDK does not read or write visitor ID preferences
      * or add a visitor ID to the context. A caller-provided ID in [initialContext] is preserved.
-     * @param resolveBaseUrl optional custom base URL for flag resolve and apply requests.
+     * @param resolveBaseUrl optional custom base URL for flag resolve, apply and telemetry upload requests.
      * @param eventFlushIntervalMillis periodic flush interval in milliseconds, or null to disable.
      */
     fun create(
@@ -683,13 +687,22 @@ object ConfidenceFactory {
             dispatcher,
             resolveBaseUrl
         )
+        val httpClient = OkHttpClient.Builder()
+            .connectTimeout(timeoutMillis, TimeUnit.MILLISECONDS)
+            .callTimeout(timeoutMillis, TimeUnit.MILLISECONDS)
+            .build()
+        val telemetryUploader = TelemetryUploader(
+            clientSecret = clientSecret,
+            httpClient = httpClient,
+            baseUrl = resolveBaseUrl ?: getResolveBaseUrl(region),
+            scope = CoroutineScope(SupervisorJob() + dispatcher),
+            debugLogger = debugLogger
+        )
+        telemetry.onFlush = telemetryUploader::upload
         val flagResolver = RemoteFlagResolver(
             clientSecret = clientSecret,
             region = region,
-            httpClient = OkHttpClient.Builder()
-                .connectTimeout(timeoutMillis, TimeUnit.MILLISECONDS)
-                .callTimeout(timeoutMillis, TimeUnit.MILLISECONDS)
-                .build(),
+            httpClient = httpClient,
             dispatcher = dispatcher,
             telemetry = telemetry,
             baseUrl = resolveBaseUrl,

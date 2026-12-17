@@ -2,25 +2,31 @@
 
 package com.spotify.confidence
 
-import android.util.Base64
+import com.google.protobuf.util.JsonFormat
+import com.spotify.confidence.client.AppliedFlag
+import com.spotify.confidence.client.FlagApplierClientImpl
 import com.spotify.telemetry.v1.Types.LibraryTraces
 import com.spotify.telemetry.v1.Types.Monitoring
-import io.mockk.every
-import io.mockk.mockkStatic
-import io.mockk.unmockkStatic
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.test.UnconfinedTestDispatcher
 import kotlinx.coroutines.test.runTest
+import kotlinx.serialization.json.Json
+import kotlinx.serialization.json.JsonObject
+import kotlinx.serialization.json.jsonArray
+import kotlinx.serialization.json.jsonObject
+import kotlinx.serialization.json.jsonPrimitive
+import okhttp3.HttpUrl.Companion.toHttpUrl
 import okhttp3.OkHttpClient
 import okhttp3.mockwebserver.MockResponse
 import okhttp3.mockwebserver.MockWebServer
-import org.junit.After
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertNotNull
 import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
-import org.junit.Before
 import org.junit.Test
+import org.mockito.kotlin.doReturn
 import org.mockito.kotlin.mock
 import java.util.concurrent.CountDownLatch
 import java.util.concurrent.Executors
@@ -29,26 +35,15 @@ import com.spotify.telemetry.v1.Types.LibraryTraces.Trace.EvaluationTrace.Evalua
 import com.spotify.telemetry.v1.Types.LibraryTraces.Trace.RequestTrace.Status as ProtoStatus
 import com.spotify.telemetry.v1.Types.Platform as ProtoPlatform
 
-private fun decodeMonitoring(headerValue: String?): Monitoring {
-    requireNotNull(headerValue) { "Expected non-null telemetry header value" }
-    val bytes = java.util.Base64.getDecoder().decode(headerValue)
-    return Monitoring.parseFrom(bytes)
+private fun decodeMonitoring(json: JsonObject?): Monitoring {
+    requireNotNull(json) { "Expected non-null telemetry snapshot" }
+    return Monitoring.newBuilder().also { JsonFormat.parser().merge(json.toString(), it) }.build()
 }
 
+private fun enabledTelemetry(library: Telemetry.Library = Telemetry.Library.CONFIDENCE) =
+    Telemetry("test-sdk", library, "1.0.0").apply { onFlush = {} }
+
 class TelemetryTest {
-
-    @Before
-    fun setup() {
-        mockkStatic(Base64::class)
-        every { Base64.encodeToString(any(), any()) } answers {
-            java.util.Base64.getEncoder().encodeToString(firstArg<ByteArray>())
-        }
-    }
-
-    @After
-    fun tearDown() {
-        unmockkStatic(Base64::class)
-    }
 
     // --- Reason mapping tests ---
 
@@ -198,34 +193,34 @@ class TelemetryTest {
 
     @Test
     fun testEncodedHeaderValueReturnsNullWhenEmpty() {
-        val telemetry = Telemetry("test-sdk", Telemetry.Library.CONFIDENCE, "1.0.0")
-        assertNull(telemetry.encodedHeaderValue())
+        val telemetry = enabledTelemetry()
+        assertNull(telemetry.snapshot())
     }
 
     @Test
     fun testSnapshotAndClear() {
-        val telemetry = Telemetry("test-sdk", Telemetry.Library.CONFIDENCE, "1.0.0")
+        val telemetry = enabledTelemetry()
         telemetry.trackEvaluation(
             Telemetry.EvaluationReason.TARGETING_MATCH,
             Telemetry.EvaluationErrorCode.UNSPECIFIED
         )
         telemetry.trackResolveLatency(150, Telemetry.RequestStatus.SUCCESS)
 
-        assertNotNull(telemetry.encodedHeaderValue())
-        assertNull(telemetry.encodedHeaderValue())
+        assertNotNull(telemetry.snapshot())
+        assertNull(telemetry.snapshot())
     }
 
     // --- Protobuf round-trip: encode then parse with generated code ---
 
     @Test
     fun testEvaluationTraceRoundTrip() {
-        val telemetry = Telemetry("test-sdk", Telemetry.Library.CONFIDENCE, "1.0.0")
+        val telemetry = enabledTelemetry()
         telemetry.trackEvaluation(
             Telemetry.EvaluationReason.TARGETING_MATCH,
             Telemetry.EvaluationErrorCode.UNSPECIFIED
         )
 
-        val monitoring = decodeMonitoring(telemetry.encodedHeaderValue())
+        val monitoring = decodeMonitoring(telemetry.snapshot())
 
         assertEquals(ProtoPlatform.PLATFORM_KOTLIN, monitoring.platform)
         assertEquals(1, monitoring.libraryTracesCount)
@@ -246,10 +241,10 @@ class TelemetryTest {
 
     @Test
     fun testResolveLatencyRoundTrip() {
-        val telemetry = Telemetry("test-sdk", Telemetry.Library.CONFIDENCE, "2.0.0")
+        val telemetry = Telemetry("test-sdk", Telemetry.Library.CONFIDENCE, "2.0.0").apply { onFlush = {} }
         telemetry.trackResolveLatency(142, Telemetry.RequestStatus.SUCCESS)
 
-        val monitoring = decodeMonitoring(telemetry.encodedHeaderValue())
+        val monitoring = decodeMonitoring(telemetry.snapshot())
 
         assertEquals(ProtoPlatform.PLATFORM_KOTLIN, monitoring.platform)
 
@@ -268,13 +263,13 @@ class TelemetryTest {
 
     @Test
     fun testOpenFeatureLibraryRoundTrip() {
-        val telemetry = Telemetry("test-sdk", Telemetry.Library.OPEN_FEATURE, "3.0.0")
+        val telemetry = Telemetry("test-sdk", Telemetry.Library.OPEN_FEATURE, "3.0.0").apply { onFlush = {} }
         telemetry.trackEvaluation(
             Telemetry.EvaluationReason.ERROR,
             Telemetry.EvaluationErrorCode.FLAG_NOT_FOUND
         )
 
-        val monitoring = decodeMonitoring(telemetry.encodedHeaderValue())
+        val monitoring = decodeMonitoring(telemetry.snapshot())
         val lib = monitoring.getLibraryTraces(0)
 
         assertEquals(LibraryTraces.Library.LIBRARY_OPEN_FEATURE, lib.library)
@@ -287,7 +282,7 @@ class TelemetryTest {
 
     @Test
     fun testMultipleTracesRoundTrip() {
-        val telemetry = Telemetry("test-sdk", Telemetry.Library.CONFIDENCE, "1.0.0")
+        val telemetry = enabledTelemetry()
         telemetry.trackResolveLatency(100, Telemetry.RequestStatus.SUCCESS)
         telemetry.trackResolveLatency(500, Telemetry.RequestStatus.TIMEOUT)
         telemetry.trackEvaluation(
@@ -299,7 +294,7 @@ class TelemetryTest {
             Telemetry.EvaluationErrorCode.UNSPECIFIED
         )
 
-        val monitoring = decodeMonitoring(telemetry.encodedHeaderValue())
+        val monitoring = decodeMonitoring(telemetry.snapshot())
         val traces = monitoring.getLibraryTraces(0).tracesList
         assertEquals(4, traces.size)
 
@@ -322,10 +317,10 @@ class TelemetryTest {
 
     @Test
     fun testResolveLatencyErrorStatus() {
-        val telemetry = Telemetry("test-sdk", Telemetry.Library.CONFIDENCE, "1.0.0")
+        val telemetry = enabledTelemetry()
         telemetry.trackResolveLatency(250, Telemetry.RequestStatus.ERROR)
 
-        val monitoring = decodeMonitoring(telemetry.encodedHeaderValue())
+        val monitoring = decodeMonitoring(telemetry.snapshot())
         val req = monitoring.getLibraryTraces(0).getTraces(0).requestTrace
         assertEquals(250L, req.millisecondDuration)
         assertEquals(ProtoStatus.STATUS_ERROR, req.status)
@@ -440,10 +435,10 @@ class TelemetryTest {
         )
 
         for (case in cases) {
-            val telemetry = Telemetry("test-sdk", Telemetry.Library.CONFIDENCE, "1.0.0")
+            val telemetry = enabledTelemetry()
             telemetry.trackEvaluation(case.reason, case.errorCode)
 
-            val monitoring = decodeMonitoring(telemetry.encodedHeaderValue())
+            val monitoring = decodeMonitoring(telemetry.snapshot())
             val eval = monitoring.getLibraryTraces(0).getTraces(0).evaluationTrace
 
             assertEquals("reason for ${case.reason}", case.expectedReason, eval.reason)
@@ -481,6 +476,7 @@ class TelemetryTest {
         )
 
         assertEquals(Telemetry.Library.CONFIDENCE, confidence.telemetry.library)
+        confidence.telemetry.onFlush = {}
 
         val method = confidence.javaClass.getDeclaredMethod("setTelemetryLibraryOpenFeature")
         method.isAccessible = true
@@ -492,7 +488,7 @@ class TelemetryTest {
             Telemetry.EvaluationReason.DEFAULT,
             Telemetry.EvaluationErrorCode.UNSPECIFIED
         )
-        val monitoring = decodeMonitoring(confidence.telemetry.encodedHeaderValue()!!)
+        val monitoring = decodeMonitoring(confidence.telemetry.snapshot()!!)
         assertEquals(
             LibraryTraces.Library.LIBRARY_OPEN_FEATURE,
             monitoring.getLibraryTraces(0).library
@@ -505,7 +501,7 @@ class TelemetryTest {
             clientSecret = "",
             dispatcher = kotlinx.coroutines.Dispatchers.Unconfined,
             eventSenderEngine = mock(),
-            diskStorage = mock(),
+            diskStorage = mock { on { read() } doReturn FlagResolution.EMPTY },
             flagResolver = mock(),
             flagApplierClient = mock(),
             debugLogger = null
@@ -535,7 +531,7 @@ class TelemetryTest {
 
     @Test
     fun testConcurrentWrites() {
-        val telemetry = Telemetry("test-sdk", Telemetry.Library.CONFIDENCE, "1.0.0")
+        val telemetry = enabledTelemetry()
         val threadCount = 10
         val iterationsPerThread = 100
         val executor = Executors.newFixedThreadPool(threadCount)
@@ -560,43 +556,60 @@ class TelemetryTest {
         latch.await()
         executor.shutdown()
 
-        val monitoring = decodeMonitoring(telemetry.encodedHeaderValue())
+        val monitoring = decodeMonitoring(telemetry.snapshot())
         val traces = monitoring.getLibraryTraces(0).tracesList
-        // Each list is capped at 100, so max 200 total (100 eval + 100 latency)
-        assertTrue("Traces should be capped at 200", traces.size <= 200)
-        assertTrue("Should have some traces", traces.size > 0)
+        assertEquals(2000, traces.size)
 
-        assertNull(telemetry.encodedHeaderValue())
+        assertNull(telemetry.snapshot())
     }
 
     @Test
-    fun testTracesAreCappedAt100() {
-        val telemetry = Telemetry("test-sdk", Telemetry.Library.CONFIDENCE, "1.0.0")
-        repeat(150) {
-            telemetry.trackEvaluation(
-                Telemetry.EvaluationReason.TARGETING_MATCH,
-                Telemetry.EvaluationErrorCode.UNSPECIFIED
-            )
-        }
-        repeat(150) {
-            telemetry.trackResolveLatency(50, Telemetry.RequestStatus.SUCCESS)
-        }
+    fun testFlushesBeforeTraceCrossingCap() {
+        val traceBytes = 64
+        val telemetry = Telemetry("test-sdk", Telemetry.Library.CONFIDENCE, "1.0.0", maxBufferBytes = traceBytes * 3)
+        val batches = mutableListOf<JsonObject>()
+        telemetry.onFlush = { batches.add(it) }
+        repeat(4) { telemetry.trackResolveLatency(50, Telemetry.RequestStatus.SUCCESS) }
 
-        val monitoring = decodeMonitoring(telemetry.encodedHeaderValue())
-        val traces = monitoring.getLibraryTraces(0).tracesList
-        val evalTraces = traces.filter {
-            it.id == LibraryTraces.TraceId.TRACE_ID_FLAG_EVALUATION
+        assertEquals(1, batches.size)
+        assertEquals(3, decodeMonitoring(batches[0]).getLibraryTraces(0).tracesCount)
+        assertEquals(1, decodeMonitoring(telemetry.snapshot()).getLibraryTraces(0).tracesCount)
+    }
+
+    @Test
+    fun testComputedSizeMatchesSerializedJson() {
+        fun traceBytes(track: (Telemetry) -> Unit): Int {
+            val probe = enabledTelemetry()
+            track(probe)
+            val trace = probe.snapshot()!!["libraryTraces"]!!.jsonArray[0].jsonObject["traces"]!!.jsonArray[0]
+            return trace.toString().toByteArray().size + 1
         }
-        val latencyTraces = traces.filter {
-            it.id == LibraryTraces.TraceId.TRACE_ID_RESOLVE_LATENCY
+        val shapes = listOf<(Telemetry) -> Unit>(
+            { it.trackResolveLatency(1234567890123, Telemetry.RequestStatus.OFFLINE) },
+            { it.trackEvaluation(Telemetry.EvaluationReason.ERROR, Telemetry.EvaluationErrorCode.GENERAL) }
+        )
+        for (track in shapes) {
+            // Two traces fit exactly at the cap; a third triggers a flush of the first two.
+            val telemetry = Telemetry("test-sdk", Telemetry.Library.CONFIDENCE, "1.0.0", maxBufferBytes = traceBytes(track) * 2)
+            val batches = mutableListOf<JsonObject>()
+            telemetry.onFlush = { batches.add(it) }
+            repeat(2) { track(telemetry) }
+            assertEquals(0, batches.size)
+            track(telemetry)
+            assertEquals(2, decodeMonitoring(batches.single()).getLibraryTraces(0).tracesCount)
         }
-        assertEquals("Evaluation traces capped at 100", 100, evalTraces.size)
-        assertEquals("Latency traces capped at 100", 100, latencyTraces.size)
+    }
+
+    @Test
+    fun testNoFlushHandlerSkipsCollection() {
+        val telemetry = Telemetry("test-sdk", Telemetry.Library.CONFIDENCE, "1.0.0")
+        telemetry.trackResolveLatency(1, Telemetry.RequestStatus.SUCCESS)
+        assertNull(telemetry.snapshot())
     }
 
     @Test
     fun testConcurrentWritesAndReads() {
-        val telemetry = Telemetry("test-sdk", Telemetry.Library.CONFIDENCE, "1.0.0")
+        val telemetry = enabledTelemetry()
         val threadCount = 5
         val iterationsPerThread = 50
         val executor = Executors.newFixedThreadPool(threadCount * 2)
@@ -621,7 +634,7 @@ class TelemetryTest {
             executor.submit {
                 try {
                     for (j in 0 until iterationsPerThread) {
-                        telemetry.encodedHeaderValue()
+                        telemetry.snapshot()
                     }
                 } finally {
                     latch.countDown()
@@ -633,125 +646,93 @@ class TelemetryTest {
         executor.shutdown()
     }
 
-    // --- Wire-level: header on HTTP resolve requests ---
-
-    private val emptyResolveResponse = """
-        { "resolvedFlags": [], "resolveToken": "token1" }
-    """.trimIndent()
+    // --- Upload ---
 
     @Test
-    fun testResolveRequestIncludesTelemetryHeader() = runTest {
+    fun testUploaderPostsMonitoringJson() = runTest {
         val mockWebServer = MockWebServer()
         mockWebServer.start()
         try {
-            val testDispatcher = UnconfinedTestDispatcher(testScheduler)
-            val telemetry = Telemetry("test-sdk", Telemetry.Library.CONFIDENCE, "1.0.0")
-
-            telemetry.trackEvaluation(
-                Telemetry.EvaluationReason.TARGETING_MATCH,
-                Telemetry.EvaluationErrorCode.UNSPECIFIED
-            )
-
-            mockWebServer.enqueue(MockResponse().setResponseCode(200).setBody(emptyResolveResponse))
-
-            RemoteFlagResolver(
-                clientSecret = "",
-                region = ConfidenceRegion.GLOBAL,
-                baseUrl = mockWebServer.url("/v1/flags:resolve"),
-                dispatcher = testDispatcher,
+            mockWebServer.enqueue(MockResponse().setResponseCode(200))
+            val telemetry = enabledTelemetry()
+            val uploader = TelemetryUploader(
+                clientSecret = "secret",
                 httpClient = OkHttpClient(),
-                telemetry = telemetry
-            ).resolve(listOf(), mapOf("targeting_key" to ConfidenceValue.String("user1")))
+                baseUrl = mockWebServer.url("/"),
+                scope = CoroutineScope(UnconfinedTestDispatcher(testScheduler)),
+                debugLogger = null
+            )
+            telemetry.onFlush = uploader::upload
+            telemetry.trackResolveLatency(42, Telemetry.RequestStatus.SUCCESS)
+            telemetry.flush()
 
             val recorded = mockWebServer.takeRequest()
-            val headerValue = recorded.getHeader(Telemetry.HEADER_NAME)
-            assertNotNull("Expected ${Telemetry.HEADER_NAME} header", headerValue)
-
-            val monitoring = decodeMonitoring(headerValue!!)
-
-            assertEquals(ProtoPlatform.PLATFORM_KOTLIN, monitoring.platform)
-
-            val lib = monitoring.getLibraryTraces(0)
-            assertEquals(LibraryTraces.Library.LIBRARY_CONFIDENCE, lib.library)
-            assertEquals("1.0.0", lib.libraryVersion)
-
-            val trace = lib.getTraces(0)
-            assertEquals(LibraryTraces.TraceId.TRACE_ID_FLAG_EVALUATION, trace.id)
-            assertEquals(
-                ProtoReason.EVALUATION_REASON_TARGETING_MATCH,
-                trace.evaluationTrace.reason
-            )
+            assertEquals("/v1/telemetry:upload", recorded.path)
+            assertNull(recorded.getHeader("X-CONFIDENCE-TELEMETRY"))
+            val body = Json.parseToJsonElement(recorded.body.readUtf8()).jsonObject
+            assertEquals("secret", body["clientSecret"]!!.jsonPrimitive.content)
+            val monitoring = decodeMonitoring(body["monitoring"]!!.jsonObject)
+            val trace = monitoring.getLibraryTraces(0).getTraces(0)
+            assertEquals(42L, trace.requestTrace.millisecondDuration)
         } finally {
             mockWebServer.shutdown()
         }
     }
 
     @Test
-    fun testResolveRequestOmitsHeaderWhenNoTelemetry() = runTest {
+    fun testApplyFlushesTelemetry() = runTest {
         val mockWebServer = MockWebServer()
         mockWebServer.start()
         try {
-            val testDispatcher = UnconfinedTestDispatcher(testScheduler)
-            val telemetry = Telemetry("test-sdk", Telemetry.Library.CONFIDENCE, "1.0.0")
+            mockWebServer.enqueue(MockResponse().setResponseCode(200))
+            val telemetry = enabledTelemetry()
+            val batches = mutableListOf<JsonObject>()
+            telemetry.onFlush = { batches.add(it) }
+            telemetry.trackResolveLatency(1, Telemetry.RequestStatus.SUCCESS)
 
-            mockWebServer.enqueue(MockResponse().setResponseCode(200).setBody(emptyResolveResponse))
+            FlagApplierClientImpl(
+                clientSecret = "secret",
+                telemetry = telemetry,
+                region = ConfidenceRegion.EUROPE,
+                dispatcher = UnconfinedTestDispatcher(testScheduler),
+                resolveBaseUrl = mockWebServer.url("")
+            ).apply(listOf(AppliedFlag("flag", java.util.Date())), "token")
 
-            RemoteFlagResolver(
-                clientSecret = "",
-                region = ConfidenceRegion.GLOBAL,
-                baseUrl = mockWebServer.url("/v1/flags:resolve"),
-                dispatcher = testDispatcher,
-                httpClient = OkHttpClient(),
-                telemetry = telemetry
-            ).resolve(listOf(), mapOf("targeting_key" to ConfidenceValue.String("user1")))
-
-            assertNull(mockWebServer.takeRequest().getHeader(Telemetry.HEADER_NAME))
+            assertEquals(1, batches.size)
         } finally {
             mockWebServer.shutdown()
         }
     }
 
     @Test
-    fun testResolveFlushLifecycle() = runTest {
-        val mockWebServer = MockWebServer()
-        mockWebServer.start()
-        try {
-            val testDispatcher = UnconfinedTestDispatcher(testScheduler)
-            val telemetry = Telemetry("test-sdk", Telemetry.Library.CONFIDENCE, "1.0.0")
+    fun testConfidenceFlushFlushesTelemetry() {
+        val confidence = Confidence(
+            clientSecret = "",
+            dispatcher = Dispatchers.Unconfined,
+            eventSenderEngine = mock(),
+            diskStorage = mock(),
+            flagResolver = mock(),
+            flagApplierClient = mock(),
+            debugLogger = null
+        )
+        val batches = mutableListOf<JsonObject>()
+        confidence.telemetry.onFlush = { batches.add(it) }
+        confidence.telemetry.trackResolveLatency(1, Telemetry.RequestStatus.SUCCESS)
 
-            telemetry.trackEvaluation(
-                Telemetry.EvaluationReason.ERROR,
-                Telemetry.EvaluationErrorCode.FLAG_NOT_FOUND
-            )
+        confidence.flush()
 
-            mockWebServer.enqueue(MockResponse().setResponseCode(200).setBody(emptyResolveResponse))
-            mockWebServer.enqueue(MockResponse().setResponseCode(200).setBody(emptyResolveResponse))
+        assertEquals(1, batches.size)
+    }
 
-            val resolver = RemoteFlagResolver(
-                clientSecret = "",
-                region = ConfidenceRegion.GLOBAL,
-                baseUrl = mockWebServer.url("/v1/flags:resolve"),
-                dispatcher = testDispatcher,
-                httpClient = OkHttpClient(),
-                telemetry = telemetry
-            )
-
-            // Call 1: carries the evaluation trace
-            resolver.resolve(listOf(), mapOf("targeting_key" to ConfidenceValue.String("user1")))
-            val m1 = decodeMonitoring(mockWebServer.takeRequest().getHeader(Telemetry.HEADER_NAME)!!)
-            val traces1 = m1.getLibraryTraces(0).tracesList
-            assertEquals(1, traces1.size)
-            assertEquals(LibraryTraces.TraceId.TRACE_ID_FLAG_EVALUATION, traces1[0].id)
-
-            // Call 2: evaluation was flushed; latency from call 1 is now pending
-            resolver.resolve(listOf(), mapOf("targeting_key" to ConfidenceValue.String("user1")))
-            val m2 = decodeMonitoring(mockWebServer.takeRequest().getHeader(Telemetry.HEADER_NAME)!!)
-            val traces2 = m2.getLibraryTraces(0).tracesList
-            assertEquals(1, traces2.size)
-            assertEquals(LibraryTraces.TraceId.TRACE_ID_RESOLVE_LATENCY, traces2[0].id)
-            assertEquals(ProtoStatus.STATUS_SUCCESS, traces2[0].requestTrace.status)
-        } finally {
-            mockWebServer.shutdown()
-        }
+    @Test
+    fun testUploadFailureIsSwallowed() {
+        val uploader = TelemetryUploader(
+            clientSecret = "secret",
+            httpClient = OkHttpClient(),
+            baseUrl = "http://127.0.0.1:1/".toHttpUrl(),
+            scope = CoroutineScope(Dispatchers.Unconfined),
+            debugLogger = null
+        )
+        uploader.upload(JsonObject(emptyMap()))
     }
 }

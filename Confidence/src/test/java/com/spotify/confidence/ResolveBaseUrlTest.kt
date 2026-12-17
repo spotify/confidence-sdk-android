@@ -71,10 +71,12 @@ class ResolveBaseUrlTest {
             dispatcher = dispatcher,
             resolveBaseUrl = "${mockWebServer.url("")}/"
         )
+        mockWebServer.enqueue(MockResponse().setResponseCode(200))
 
         confidence.fetchAndActivate()
 
         assertEquals("/v1/flags:resolve", mockWebServer.takeRequest().path)
+        assertEquals("/v1/telemetry:upload", mockWebServer.takeRequest().path)
         confidence.stop()
     }
 
