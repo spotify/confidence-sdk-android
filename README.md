@@ -60,7 +60,7 @@ val confidence = ConfidenceFactory.create(
 )
 ```
 
-The SDK appends `/v1/flags:resolve`, `/v1/flags:apply` and `/v1/telemetry:upload` to this URL. A proxy must forward `/v1/telemetry:upload`, otherwise SDK telemetry is silently dropped. Event tracking is not supported by the sidecar resolver and continues to use `https://events.confidence.dev/v1/events:publish`.
+The SDK appends `/v1/flags:resolve`, `/v1/flags:apply` and `/v1/telemetry:upload` to this URL. A proxy must forward `/v1/telemetry:upload`, otherwise SDK telemetry is silently dropped, or pass `disableTelemetry = true` to `ConfidenceFactory.create` to turn telemetry off. Event tracking is not supported by the sidecar resolver and continues to use `https://events.confidence.dev/v1/events:publish`.
 
 #### Visitor ID
 

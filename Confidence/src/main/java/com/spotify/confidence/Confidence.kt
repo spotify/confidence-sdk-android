@@ -635,6 +635,44 @@ object ConfidenceFactory {
         visitorIdEnabled = visitorIdEnabled
     )
 
+    /**
+     * Create a Confidence instance with explicit control over SDK telemetry.
+     *
+     * @param disableTelemetry when true, the SDK neither collects nor uploads telemetry. Useful when
+     * [resolveBaseUrl] points at a proxy that does not forward `/v1/telemetry:upload`.
+     * @param visitorIdEnabled when false, the SDK does not read or write visitor ID preferences
+     * or add a visitor ID to the context.
+     * @param resolveBaseUrl optional custom base URL for flag resolve, apply and telemetry upload requests.
+     * @param eventFlushIntervalMillis periodic flush interval in milliseconds, or null to disable.
+     */
+    fun create(
+        context: Context,
+        clientSecret: String,
+        disableTelemetry: Boolean,
+        visitorIdEnabled: Boolean = true,
+        initialContext: Map<String, ConfidenceValue> = mapOf(),
+        region: ConfidenceRegion = ConfidenceRegion.GLOBAL,
+        dispatcher: CoroutineDispatcher = Dispatchers.IO,
+        loggingLevel: LoggingLevel = LoggingLevel.WARN,
+        timeoutMillis: Long = 10000,
+        visitorIdContextKey: String = VISITOR_ID_CONTEXT_KEY,
+        resolveBaseUrl: String? = null,
+        eventFlushIntervalMillis: Long? = null
+    ): Confidence = create(
+        context = context,
+        clientSecret = clientSecret,
+        initialContext = initialContext,
+        region = region,
+        dispatcher = dispatcher,
+        loggingLevel = loggingLevel,
+        timeoutMillis = timeoutMillis,
+        visitorIdContextKey = visitorIdContextKey,
+        resolveBaseUrl = resolveBaseUrl?.let { getResolveBaseUrl(region, it) },
+        eventFlushIntervalMillis = eventFlushIntervalMillis,
+        visitorIdEnabled = visitorIdEnabled,
+        disableTelemetry = disableTelemetry
+    )
+
     private fun create(
         context: Context,
         clientSecret: String,
@@ -646,7 +684,8 @@ object ConfidenceFactory {
         visitorIdContextKey: String,
         resolveBaseUrl: HttpUrl?,
         eventFlushIntervalMillis: Long? = null,
-        visitorIdEnabled: Boolean = true
+        visitorIdEnabled: Boolean = true,
+        disableTelemetry: Boolean = false
     ): Confidence {
         require(eventFlushIntervalMillis == null || eventFlushIntervalMillis > 0) {
             "eventFlushIntervalMillis must be positive, or null to disable periodic flushing"
@@ -685,7 +724,7 @@ object ConfidenceFactory {
             scope = CoroutineScope(SupervisorJob() + dispatcher),
             debugLogger = debugLogger
         )
-        telemetry.onFlush = telemetryUploader::upload
+        if (!disableTelemetry) telemetry.onFlush = telemetryUploader::upload
         val flagResolver = RemoteFlagResolver(
             clientSecret = clientSecret,
             region = region,
