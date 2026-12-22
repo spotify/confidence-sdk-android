@@ -696,7 +696,12 @@ object ConfidenceFactory {
             DebugLoggerImpl(loggingLevel, clientSecret)
         }
         val sdkMetadata = SdkMetadata(SDK_ID, SDK_VERSION)
-        val telemetry = Telemetry(SDK_ID, Telemetry.Library.CONFIDENCE, SDK_VERSION)
+        val telemetry = Telemetry(
+            SDK_ID,
+            Telemetry.Library.CONFIDENCE,
+            SDK_VERSION,
+            uploadEnvelopeBytes = TelemetryUploader.envelopeBytes(clientSecret)
+        )
         val engine = EventSenderEngineImpl.instance(
             context,
             clientSecret,

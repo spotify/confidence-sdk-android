@@ -22,18 +22,30 @@ internal class TelemetryUploader(
     fun upload(monitoring: JsonObject) {
         scope.launch {
             try {
-                val body = buildJsonObject {
-                    put("clientSecret", clientSecret)
-                    put("monitoring", monitoring)
-                }.toString()
+                val body = envelope(clientSecret, monitoring).toString()
                 val request = Request.Builder()
                     .url(baseUrl.newBuilder().addPathSegments("v1/telemetry:upload").build())
                     .post(body.toRequestBody("application/json".toMediaType()))
                     .build()
-                httpClient.newCall(request).execute().close()
+                httpClient.newCall(request).execute().use {
+                    if (!it.isSuccessful) {
+                        debugLogger?.logMessage(message = "Telemetry upload failed: HTTP ${it.code}")
+                    }
+                }
             } catch (e: Exception) {
                 debugLogger?.logMessage(message = "Telemetry upload failed: ${e.message}")
             }
         }
+    }
+
+    companion object {
+        private fun envelope(clientSecret: String, monitoring: JsonObject) = buildJsonObject {
+            put("clientSecret", clientSecret)
+            put("monitoring", monitoring)
+        }
+
+        // Bytes the upload body adds around the Monitoring JSON
+        fun envelopeBytes(clientSecret: String): Int =
+            envelope(clientSecret, JsonObject(emptyMap())).toString().toByteArray().size - "{}".length
     }
 }

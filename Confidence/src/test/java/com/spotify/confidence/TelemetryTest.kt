@@ -14,7 +14,6 @@ import kotlinx.coroutines.test.UnconfinedTestDispatcher
 import kotlinx.coroutines.test.runTest
 import kotlinx.serialization.json.Json
 import kotlinx.serialization.json.JsonObject
-import kotlinx.serialization.json.jsonArray
 import kotlinx.serialization.json.jsonObject
 import kotlinx.serialization.json.jsonPrimitive
 import okhttp3.HttpUrl.Companion.toHttpUrl
@@ -26,8 +25,13 @@ import org.junit.Assert.assertNotNull
 import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Test
+import org.mockito.kotlin.any
+import org.mockito.kotlin.anyOrNull
 import org.mockito.kotlin.doReturn
+import org.mockito.kotlin.eq
 import org.mockito.kotlin.mock
+import org.mockito.kotlin.timeout
+import org.mockito.kotlin.verify
 import java.util.concurrent.CountDownLatch
 import java.util.concurrent.Executors
 import com.spotify.telemetry.v1.Types.LibraryTraces.Trace.EvaluationTrace.EvaluationErrorCode as ProtoErrorCode
@@ -564,39 +568,34 @@ class TelemetryTest {
     }
 
     @Test
-    fun testFlushesBeforeTraceCrossingCap() {
-        val traceBytes = 64
-        val telemetry = Telemetry("test-sdk", Telemetry.Library.CONFIDENCE, "1.0.0", maxBufferBytes = traceBytes * 3)
-        val batches = mutableListOf<JsonObject>()
-        telemetry.onFlush = { batches.add(it) }
-        repeat(4) { telemetry.trackResolveLatency(50, Telemetry.RequestStatus.SUCCESS) }
-
-        assertEquals(1, batches.size)
-        assertEquals(3, decodeMonitoring(batches[0]).getLibraryTraces(0).tracesCount)
-        assertEquals(1, decodeMonitoring(telemetry.snapshot()).getLibraryTraces(0).tracesCount)
-    }
-
-    @Test
-    fun testComputedSizeMatchesSerializedJson() {
-        fun traceBytes(track: (Telemetry) -> Unit): Int {
+    fun testCapCountsWholeUploadBodyAndFlushesBeforeCrossing() {
+        val envelope = TelemetryUploader.envelopeBytes("secret")
+        fun twoTraceBodyBytes(track: (Telemetry) -> Unit): Int {
             val probe = enabledTelemetry()
-            track(probe)
-            val trace = probe.snapshot()!!["libraryTraces"]!!.jsonArray[0].jsonObject["traces"]!!.jsonArray[0]
-            return trace.toString().toByteArray().size + 1
+            repeat(2) { track(probe) }
+            // +1: the counter reserves a comma per trace, one more than the array needs
+            return envelope + probe.snapshot()!!.toString().toByteArray().size + 1
         }
         val shapes = listOf<(Telemetry) -> Unit>(
             { it.trackResolveLatency(1234567890123, Telemetry.RequestStatus.OFFLINE) },
             { it.trackEvaluation(Telemetry.EvaluationReason.ERROR, Telemetry.EvaluationErrorCode.GENERAL) }
         )
         for (track in shapes) {
-            // Two traces fit exactly at the cap; a third triggers a flush of the first two.
-            val telemetry = Telemetry("test-sdk", Telemetry.Library.CONFIDENCE, "1.0.0", maxBufferBytes = traceBytes(track) * 2)
+            // Two traces fill the cap exactly; the third flushes them before being buffered.
+            val telemetry = Telemetry(
+                "test-sdk",
+                Telemetry.Library.CONFIDENCE,
+                "1.0.0",
+                maxBufferBytes = twoTraceBodyBytes(track),
+                uploadEnvelopeBytes = envelope
+            )
             val batches = mutableListOf<JsonObject>()
             telemetry.onFlush = { batches.add(it) }
             repeat(2) { track(telemetry) }
             assertEquals(0, batches.size)
             track(telemetry)
             assertEquals(2, decodeMonitoring(batches.single()).getLibraryTraces(0).tracesCount)
+            assertEquals(1, decodeMonitoring(telemetry.snapshot()).getLibraryTraces(0).tracesCount)
         }
     }
 
@@ -671,6 +670,10 @@ class TelemetryTest {
             assertNull(recorded.getHeader("X-CONFIDENCE-TELEMETRY"))
             val body = Json.parseToJsonElement(recorded.body.readUtf8()).jsonObject
             assertEquals("secret", body["clientSecret"]!!.jsonPrimitive.content)
+            assertEquals(
+                TelemetryUploader.envelopeBytes("secret") + body["monitoring"].toString().toByteArray().size,
+                recorded.bodySize.toInt()
+            )
             val monitoring = decodeMonitoring(body["monitoring"]!!.jsonObject)
             val trace = monitoring.getLibraryTraces(0).getTraces(0)
             assertEquals(42L, trace.requestTrace.millisecondDuration)
@@ -722,6 +725,27 @@ class TelemetryTest {
         confidence.flush()
 
         assertEquals(1, batches.size)
+    }
+
+    @Test
+    fun testUploadHttpErrorIsLogged() {
+        val mockWebServer = MockWebServer()
+        mockWebServer.start()
+        try {
+            mockWebServer.enqueue(MockResponse().setResponseCode(500))
+            val logger: DebugLogger = mock()
+            TelemetryUploader(
+                clientSecret = "secret",
+                httpClient = OkHttpClient(),
+                baseUrl = mockWebServer.url("/"),
+                scope = CoroutineScope(Dispatchers.Unconfined),
+                debugLogger = logger
+            ).upload(JsonObject(emptyMap()))
+
+            verify(logger, timeout(5000)).logMessage(eq("Telemetry upload failed: HTTP 500"), any(), anyOrNull())
+        } finally {
+            mockWebServer.shutdown()
+        }
     }
 
     @Test

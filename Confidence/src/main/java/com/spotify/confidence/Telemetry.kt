@@ -11,11 +11,17 @@ internal class Telemetry(
     private val sdkId: String,
     @Volatile var library: Library,
     private val sdkVersion: String,
-    private val maxBufferBytes: Int = DEFAULT_MAX_BUFFER_BYTES
+    private val maxBufferBytes: Int = DEFAULT_MAX_BUFFER_BYTES,
+    // Bytes the uploader adds around the Monitoring JSON (see TelemetryUploader.envelopeBytes)
+    uploadEnvelopeBytes: Int = 0
 ) {
     private val lock = Any()
     private val traces = ArrayDeque<Trace>()
-    private var bufferBytes = 0
+
+    // Counts the whole uploaded body: envelope, Monitoring wrapper and traces. The library can
+    // change at runtime, but every Library value has the same digit count, so this stays exact.
+    private val emptyBodyBytes = uploadEnvelopeBytes + monitoringJson(emptyList()).toString().toByteArray().size
+    private var bufferBytes = emptyBodyBytes
 
     // Receives the Monitoring JSON of each flushed batch. Null means telemetry is disabled.
     @Volatile var onFlush: ((JsonObject) -> Unit)? = null
@@ -33,7 +39,7 @@ internal class Telemetry(
     // Flushes before the trace that would cross the cap, so a batch overshoots by at most one trace.
     private fun add(trace: Trace) {
         val handler = onFlush ?: return
-        // +1 for the separating comma in the uploaded array
+        // +1 for the separating comma in the uploaded array (one more than needed, so conservative)
         val size = trace.jsonSize + 1
         val batch = synchronized(lock) {
             val full = if (bufferBytes + size > maxBufferBytes) drainLocked() else null
@@ -60,8 +66,12 @@ internal class Telemetry(
         if (traces.isEmpty()) return null
         val drained = traces.map { it.toJson() }
         traces.clear()
-        bufferBytes = 0
-        return buildJsonObject {
+        bufferBytes = emptyBodyBytes
+        return monitoringJson(drained)
+    }
+
+    private fun monitoringJson(traces: List<JsonObject>): JsonObject =
+        buildJsonObject {
             put(
                 "libraryTraces",
                 JsonArray(
@@ -69,14 +79,13 @@ internal class Telemetry(
                         buildJsonObject {
                             put("library", library.value)
                             put("libraryVersion", sdkVersion)
-                            put("traces", JsonArray(drained))
+                            put("traces", JsonArray(traces))
                         }
                     )
                 )
             )
             put("platform", JsonPrimitive(Platform.KOTLIN.value))
         }
-    }
 
     companion object {
         const val DEFAULT_MAX_BUFFER_BYTES = 256 * 1024
