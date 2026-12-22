@@ -1,5 +1,12 @@
 # Changelog
 
+## [0.6.14](https://github.com/spotify/confidence-sdk-android/compare/0.6.13...0.6.14) (2026-12-22)
+
+
+### 🐛 Bug Fixes
+
+* upload telemetry in batches instead of request header ([#269](https://github.com/spotify/confidence-sdk-android/issues/269)) ([f98200f](https://github.com/spotify/confidence-sdk-android/commit/f98200f1ace805116d92cc6ffdabd92818c4f9a6))
+
 ## [0.6.13](https://github.com/spotify/confidence-sdk-android/compare/0.6.12...0.6.13) (2026-12-09)
 
 
