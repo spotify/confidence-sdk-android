@@ -62,6 +62,7 @@ dependencies {
     testImplementation(libs.mockk)
     testImplementation(libs.kotlinxCoroutinesTest)
     testImplementation(libs.protobufJava)
+    testImplementation(libs.protobufJavaUtil)
 }
 
 protobuf {

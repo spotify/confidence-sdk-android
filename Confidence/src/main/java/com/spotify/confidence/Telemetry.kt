@@ -1,174 +1,94 @@
 package com.spotify.confidence
 
-import android.util.Base64
 import com.spotify.confidence.client.Sdk
-import java.io.ByteArrayOutputStream
+import kotlinx.serialization.json.JsonArray
+import kotlinx.serialization.json.JsonObject
+import kotlinx.serialization.json.JsonPrimitive
+import kotlinx.serialization.json.buildJsonObject
+import kotlinx.serialization.json.put
 
 internal class Telemetry(
     private val sdkId: String,
     @Volatile var library: Library,
-    private val sdkVersion: String
+    private val sdkVersion: String,
+    private val maxBufferBytes: Int = DEFAULT_MAX_BUFFER_BYTES,
+    // Bytes the uploader adds around the Monitoring JSON (see TelemetryUploader.envelopeBytes)
+    uploadEnvelopeBytes: Int = 0
 ) {
     private val lock = Any()
-    private val evaluationTraces = mutableListOf<EvaluationTrace>()
-    private val resolveLatencyTraces = mutableListOf<ResolveLatencyTrace>()
+    private val traces = ArrayDeque<Trace>()
+
+    // Counts the whole uploaded body: envelope, Monitoring wrapper and traces. The library can
+    // change at runtime, but every Library value has the same digit count, so this stays exact.
+    private val emptyBodyBytes = uploadEnvelopeBytes + monitoringJson(emptyList()).toString().toByteArray().size
+    private var bufferBytes = emptyBodyBytes
+
+    // Receives the Monitoring JSON of each flushed batch. Null means telemetry is disabled.
+    @Volatile var onFlush: ((JsonObject) -> Unit)? = null
 
     val sdk: Sdk = Sdk(sdkId, sdkVersion)
 
     fun trackEvaluation(reason: EvaluationReason, errorCode: EvaluationErrorCode) {
-        synchronized(lock) {
-            if (evaluationTraces.size < MAX_TRACES) {
-                evaluationTraces.add(EvaluationTrace(reason, errorCode))
-            }
-        }
+        add(EvaluationTrace(reason, errorCode))
     }
 
     fun trackResolveLatency(durationMs: Long, status: RequestStatus) {
-        synchronized(lock) {
-            if (resolveLatencyTraces.size < MAX_TRACES) {
-                resolveLatencyTraces.add(ResolveLatencyTrace(durationMs, status))
-            }
-        }
+        add(ResolveLatencyTrace(durationMs, status))
     }
 
-    fun encodedHeaderValue(): String? {
-        val snapshot = synchronized(lock) {
-            val s = Snapshot(
-                evaluations = evaluationTraces.toList(),
-                resolveTraces = resolveLatencyTraces.toList(),
-                library = library
+    // Flushes before the trace that would cross the cap, so a batch overshoots by at most one trace.
+    private fun add(trace: Trace) {
+        val handler = onFlush ?: return
+        // +1 for the separating comma in the uploaded array (one more than needed, so conservative)
+        val size = trace.jsonSize + 1
+        val batch = synchronized(lock) {
+            val full = if (bufferBytes + size > maxBufferBytes) drainLocked() else null
+            traces.addLast(trace)
+            bufferBytes += size
+            full
+        }
+        batch?.let(handler)
+    }
+
+    /**
+     * Uploads buffered traces. Called after each resolve and apply, on [Confidence.flush] and on stop.
+     * Evaluation traces recorded after the last of these wait for the next one and are lost if the
+     * process dies first. The upload is fire-and-forget: stop does not wait for it.
+     */
+    fun flush() {
+        val handler = onFlush ?: return
+        snapshot()?.let(handler)
+    }
+
+    fun snapshot(): JsonObject? = synchronized(lock) { drainLocked() }
+
+    private fun drainLocked(): JsonObject? {
+        if (traces.isEmpty()) return null
+        val drained = traces.map { it.toJson() }
+        traces.clear()
+        bufferBytes = emptyBodyBytes
+        return monitoringJson(drained)
+    }
+
+    private fun monitoringJson(traces: List<JsonObject>): JsonObject =
+        buildJsonObject {
+            put(
+                "libraryTraces",
+                JsonArray(
+                    listOf(
+                        buildJsonObject {
+                            put("library", library.value)
+                            put("libraryVersion", sdkVersion)
+                            put("traces", JsonArray(traces))
+                        }
+                    )
+                )
             )
-            evaluationTraces.clear()
-            resolveLatencyTraces.clear()
-            s
+            put("platform", JsonPrimitive(Platform.KOTLIN.value))
         }
-
-        if (snapshot.evaluations.isEmpty() && snapshot.resolveTraces.isEmpty()) return null
-
-        val bytes = encodeMonitoring(snapshot)
-        return Base64.encodeToString(bytes, Base64.NO_WRAP)
-    }
-
-    private data class Snapshot(
-        val evaluations: List<EvaluationTrace>,
-        val resolveTraces: List<ResolveLatencyTrace>,
-        val library: Library
-    )
-
-    private fun encodeMonitoring(snapshot: Snapshot): ByteArray {
-        val out = ByteArrayOutputStream()
-
-        val libraryTracesBytes = encodeLibraryTraces(snapshot)
-        out.writeTag(1, WIRE_TYPE_LENGTH_DELIMITED)
-        out.writeVarint(libraryTracesBytes.size.toLong())
-        out.write(libraryTracesBytes)
-
-        if (Platform.KOTLIN.value != 0) {
-            out.writeTag(2, WIRE_TYPE_VARINT)
-            out.writeVarint(Platform.KOTLIN.value.toLong())
-        }
-
-        return out.toByteArray()
-    }
-
-    private fun encodeLibraryTraces(snapshot: Snapshot): ByteArray {
-        val out = ByteArrayOutputStream()
-
-        if (snapshot.library.value != 0) {
-            out.writeTag(1, WIRE_TYPE_VARINT)
-            out.writeVarint(snapshot.library.value.toLong())
-        }
-
-        val versionBytes = sdkVersion.toByteArray(Charsets.UTF_8)
-        out.writeTag(2, WIRE_TYPE_LENGTH_DELIMITED)
-        out.writeVarint(versionBytes.size.toLong())
-        out.write(versionBytes)
-
-        for (resolve in snapshot.resolveTraces) {
-            val traceBytes = encodeResolveLatencyTrace(resolve)
-            out.writeTag(3, WIRE_TYPE_LENGTH_DELIMITED)
-            out.writeVarint(traceBytes.size.toLong())
-            out.write(traceBytes)
-        }
-        for (eval in snapshot.evaluations) {
-            val traceBytes = encodeEvaluationTrace(eval)
-            out.writeTag(3, WIRE_TYPE_LENGTH_DELIMITED)
-            out.writeVarint(traceBytes.size.toLong())
-            out.write(traceBytes)
-        }
-
-        return out.toByteArray()
-    }
-
-    private fun encodeResolveLatencyTrace(trace: ResolveLatencyTrace): ByteArray {
-        val out = ByteArrayOutputStream()
-
-        out.writeTag(1, WIRE_TYPE_VARINT)
-        out.writeVarint(TraceId.RESOLVE_LATENCY.value.toLong())
-
-        val requestTraceBytes = encodeRequestTrace(trace)
-        out.writeTag(3, WIRE_TYPE_LENGTH_DELIMITED)
-        out.writeVarint(requestTraceBytes.size.toLong())
-        out.write(requestTraceBytes)
-
-        return out.toByteArray()
-    }
-
-    private fun encodeRequestTrace(trace: ResolveLatencyTrace): ByteArray {
-        val out = ByteArrayOutputStream()
-
-        if (trace.durationMs != 0L) {
-            out.writeTag(1, WIRE_TYPE_VARINT)
-            out.writeVarint(trace.durationMs)
-        }
-
-        if (trace.status.value != 0) {
-            out.writeTag(2, WIRE_TYPE_VARINT)
-            out.writeVarint(trace.status.value.toLong())
-        }
-
-        return out.toByteArray()
-    }
-
-    private fun encodeEvaluationTrace(trace: EvaluationTrace): ByteArray {
-        val out = ByteArrayOutputStream()
-
-        out.writeTag(1, WIRE_TYPE_VARINT)
-        out.writeVarint(TraceId.FLAG_EVALUATION.value.toLong())
-
-        val evalTraceBytes = encodeEvalTraceBody(trace)
-        if (evalTraceBytes.isNotEmpty()) {
-            out.writeTag(5, WIRE_TYPE_LENGTH_DELIMITED)
-            out.writeVarint(evalTraceBytes.size.toLong())
-            out.write(evalTraceBytes)
-        }
-
-        return out.toByteArray()
-    }
-
-    private fun encodeEvalTraceBody(trace: EvaluationTrace): ByteArray {
-        val out = ByteArrayOutputStream()
-
-        if (trace.reason.value != 0) {
-            out.writeTag(1, WIRE_TYPE_VARINT)
-            out.writeVarint(trace.reason.value.toLong())
-        }
-
-        if (trace.errorCode.value != 0) {
-            out.writeTag(2, WIRE_TYPE_VARINT)
-            out.writeVarint(trace.errorCode.value.toLong())
-        }
-
-        return out.toByteArray()
-    }
 
     companion object {
-        const val HEADER_NAME = "X-CONFIDENCE-TELEMETRY"
-        private const val MAX_TRACES = 100
-
-        private const val WIRE_TYPE_VARINT = 0
-        private const val WIRE_TYPE_LENGTH_DELIMITED = 2
-
+        const val DEFAULT_MAX_BUFFER_BYTES = 256 * 1024
         fun mapEvaluationReason(
             reason: ResolveReason,
             errorCode: ConfidenceError.ErrorCode?
@@ -205,19 +125,6 @@ internal class Telemetry(
                 else ->
                     Pair(EvaluationReason.UNSPECIFIED, EvaluationErrorCode.UNSPECIFIED)
             }
-        }
-
-        private fun ByteArrayOutputStream.writeTag(fieldNumber: Int, wireType: Int) {
-            writeVarint(((fieldNumber shl 3) or wireType).toLong())
-        }
-
-        private fun ByteArrayOutputStream.writeVarint(value: Long) {
-            var v = value
-            while (v and 0x7FL.inv() != 0L) {
-                write(((v and 0x7F) or 0x80).toInt())
-                v = v ushr 7
-            }
-            write(v.toInt())
         }
     }
 
@@ -267,13 +174,63 @@ internal class Telemetry(
         GENERAL(8)
     }
 
+    private sealed interface Trace {
+        // Exact byte length of toJson().toString(); every field is numeric, so no encoding is needed.
+        val jsonSize: Int
+        fun toJson(): JsonObject
+    }
+
     private data class EvaluationTrace(
         val reason: EvaluationReason,
         val errorCode: EvaluationErrorCode
-    )
+    ) : Trace {
+        override val jsonSize: Int
+            get() = EVALUATION_OVERHEAD + digits(reason.value.toLong()) + digits(errorCode.value.toLong())
+
+        override fun toJson() = buildJsonObject {
+            put("id", TraceId.FLAG_EVALUATION.value)
+            put(
+                "evaluationTrace",
+                buildJsonObject {
+                    put("reason", reason.value)
+                    put("errorCode", errorCode.value)
+                }
+            )
+        }
+    }
 
     private data class ResolveLatencyTrace(
         val durationMs: Long,
         val status: RequestStatus
-    )
+    ) : Trace {
+        override val jsonSize: Int
+            get() = RESOLVE_LATENCY_OVERHEAD + digits(durationMs) + digits(status.value.toLong())
+
+        // uint64 is encoded as a string in proto3 JSON
+        override fun toJson() = buildJsonObject {
+            put("id", TraceId.RESOLVE_LATENCY.value)
+            put(
+                "requestTrace",
+                buildJsonObject {
+                    put("millisecondDuration", durationMs.toString())
+                    put("status", status.value)
+                }
+            )
+        }
+    }
+}
+
+private val EVALUATION_OVERHEAD =
+    """{"id":${Telemetry.TraceId.FLAG_EVALUATION.value},"evaluationTrace":{"reason":,"errorCode":}}""".length
+private val RESOLVE_LATENCY_OVERHEAD =
+    """{"id":${Telemetry.TraceId.RESOLVE_LATENCY.value},"requestTrace":{"millisecondDuration":"","status":}}""".length
+
+private fun digits(value: Long): Int {
+    var n = if (value < 0) 2 else 1
+    var v = kotlin.math.abs(value)
+    while (v >= 10) {
+        v /= 10
+        n++
+    }
+    return n
 }

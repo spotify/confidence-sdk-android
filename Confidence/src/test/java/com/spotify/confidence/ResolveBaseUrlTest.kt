@@ -71,10 +71,35 @@ class ResolveBaseUrlTest {
             dispatcher = dispatcher,
             resolveBaseUrl = "${mockWebServer.url("")}/"
         )
+        mockWebServer.enqueue(MockResponse().setResponseCode(200))
 
         confidence.fetchAndActivate()
 
         assertEquals("/v1/flags:resolve", mockWebServer.takeRequest().path)
+        assertEquals("/v1/telemetry:upload", mockWebServer.takeRequest().path)
+        confidence.stop()
+    }
+
+    @Test
+    fun disableTelemetrySkipsUpload() = runTest {
+        mockWebServer.enqueue(
+            MockResponse()
+                .setResponseCode(200)
+                .setBody("""{"resolvedFlags": [], "resolveToken": "token"}""")
+        )
+        val confidence = ConfidenceFactory.create(
+            context = mockContext,
+            clientSecret = "secret",
+            disableTelemetry = true,
+            dispatcher = UnconfinedTestDispatcher(testScheduler),
+            resolveBaseUrl = "${mockWebServer.url("")}/"
+        )
+
+        confidence.fetchAndActivate()
+        confidence.flush()
+
+        assertEquals("/v1/flags:resolve", mockWebServer.takeRequest().path)
+        assertEquals(1, mockWebServer.requestCount)
         confidence.stop()
     }
 

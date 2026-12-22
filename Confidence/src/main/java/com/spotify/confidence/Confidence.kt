@@ -328,6 +328,7 @@ class Confidence internal constructor(
 
     override fun flush() {
         eventSenderEngine.flush()
+        telemetry.flush()
     }
 
     private val networkExceptionHandler by lazy {
@@ -473,6 +474,7 @@ class Confidence internal constructor(
         }
         if (parent == null) {
             eventSenderEngine.stop()
+            telemetry.flush()
         }
         coroutineScope.cancel()
     }
@@ -554,7 +556,8 @@ object ConfidenceFactory {
 
     /**
      * Create a Factory Confidence instance using a custom base URL for resolve and apply requests.
-     * The SDK appends `/v1/flags:resolve` and `/v1/flags:apply` to [resolveBaseUrl].
+     * The SDK appends `/v1/flags:resolve`, `/v1/flags:apply` and `/v1/telemetry:upload` to [resolveBaseUrl],
+     * so a proxy must forward all three or SDK telemetry is silently dropped.
      * Event tracking continues to use the Confidence events endpoint.
      */
     fun create(
@@ -582,7 +585,8 @@ object ConfidenceFactory {
 
     /**
      * Create a Factory Confidence instance using a custom base URL for resolve and apply requests.
-     * The SDK appends `/v1/flags:resolve` and `/v1/flags:apply` to [resolveBaseUrl].
+     * The SDK appends `/v1/flags:resolve`, `/v1/flags:apply` and `/v1/telemetry:upload` to [resolveBaseUrl],
+     * so a proxy must forward all three or SDK telemetry is silently dropped.
      * Event tracking continues to use the Confidence events endpoint.
      */
     fun create(
@@ -615,7 +619,7 @@ object ConfidenceFactory {
      *
      * @param visitorIdEnabled when false, the SDK does not read or write visitor ID preferences
      * or add a visitor ID to the context. A caller-provided ID in [initialContext] is preserved.
-     * @param resolveBaseUrl optional custom base URL for flag resolve and apply requests.
+     * @param resolveBaseUrl optional custom base URL for flag resolve, apply and telemetry upload requests.
      * @param eventFlushIntervalMillis periodic flush interval in milliseconds, or null to disable.
      */
     fun create(
@@ -644,6 +648,44 @@ object ConfidenceFactory {
         visitorIdEnabled = visitorIdEnabled
     )
 
+    /**
+     * Create a Confidence instance with explicit control over SDK telemetry.
+     *
+     * @param disableTelemetry when true, the SDK neither collects nor uploads telemetry. Useful when
+     * [resolveBaseUrl] points at a proxy that does not forward `/v1/telemetry:upload`.
+     * @param visitorIdEnabled when false, the SDK does not read or write visitor ID preferences
+     * or add a visitor ID to the context.
+     * @param resolveBaseUrl optional custom base URL for flag resolve, apply and telemetry upload requests.
+     * @param eventFlushIntervalMillis periodic flush interval in milliseconds, or null to disable.
+     */
+    fun create(
+        context: Context,
+        clientSecret: String,
+        disableTelemetry: Boolean,
+        visitorIdEnabled: Boolean = true,
+        initialContext: Map<String, ConfidenceValue> = mapOf(),
+        region: ConfidenceRegion = ConfidenceRegion.GLOBAL,
+        dispatcher: CoroutineDispatcher = Dispatchers.IO,
+        loggingLevel: LoggingLevel = LoggingLevel.WARN,
+        timeoutMillis: Long = 10000,
+        visitorIdContextKey: String = VISITOR_ID_CONTEXT_KEY,
+        resolveBaseUrl: String? = null,
+        eventFlushIntervalMillis: Long? = null
+    ): Confidence = create(
+        context = context,
+        clientSecret = clientSecret,
+        initialContext = initialContext,
+        region = region,
+        dispatcher = dispatcher,
+        loggingLevel = loggingLevel,
+        timeoutMillis = timeoutMillis,
+        visitorIdContextKey = visitorIdContextKey,
+        resolveBaseUrl = resolveBaseUrl?.let { getResolveBaseUrl(region, it) },
+        eventFlushIntervalMillis = eventFlushIntervalMillis,
+        visitorIdEnabled = visitorIdEnabled,
+        disableTelemetry = disableTelemetry
+    )
+
     private fun create(
         context: Context,
         clientSecret: String,
@@ -655,7 +697,8 @@ object ConfidenceFactory {
         visitorIdContextKey: String,
         resolveBaseUrl: HttpUrl?,
         eventFlushIntervalMillis: Long? = null,
-        visitorIdEnabled: Boolean = true
+        visitorIdEnabled: Boolean = true,
+        disableTelemetry: Boolean = false
     ): Confidence {
         require(eventFlushIntervalMillis == null || eventFlushIntervalMillis > 0) {
             "eventFlushIntervalMillis must be positive, or null to disable periodic flushing"
@@ -666,7 +709,12 @@ object ConfidenceFactory {
             DebugLoggerImpl(loggingLevel, clientSecret)
         }
         val sdkMetadata = SdkMetadata(SDK_ID, SDK_VERSION)
-        val telemetry = Telemetry(SDK_ID, Telemetry.Library.CONFIDENCE, SDK_VERSION)
+        val telemetry = Telemetry(
+            SDK_ID,
+            Telemetry.Library.CONFIDENCE,
+            SDK_VERSION,
+            uploadEnvelopeBytes = TelemetryUploader.envelopeBytes(clientSecret)
+        )
         val engine = EventSenderEngineImpl.instance(
             context,
             clientSecret,
@@ -683,13 +731,22 @@ object ConfidenceFactory {
             dispatcher,
             resolveBaseUrl
         )
+        val httpClient = OkHttpClient.Builder()
+            .connectTimeout(timeoutMillis, TimeUnit.MILLISECONDS)
+            .callTimeout(timeoutMillis, TimeUnit.MILLISECONDS)
+            .build()
+        val telemetryUploader = TelemetryUploader(
+            clientSecret = clientSecret,
+            httpClient = httpClient,
+            baseUrl = resolveBaseUrl ?: getResolveBaseUrl(region),
+            scope = CoroutineScope(SupervisorJob() + dispatcher),
+            debugLogger = debugLogger
+        )
+        if (!disableTelemetry) telemetry.onFlush = telemetryUploader::upload
         val flagResolver = RemoteFlagResolver(
             clientSecret = clientSecret,
             region = region,
-            httpClient = OkHttpClient.Builder()
-                .connectTimeout(timeoutMillis, TimeUnit.MILLISECONDS)
-                .callTimeout(timeoutMillis, TimeUnit.MILLISECONDS)
-                .build(),
+            httpClient = httpClient,
             dispatcher = dispatcher,
             telemetry = telemetry,
             baseUrl = resolveBaseUrl,
