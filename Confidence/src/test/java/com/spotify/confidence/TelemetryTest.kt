@@ -34,6 +34,7 @@ import org.mockito.kotlin.timeout
 import org.mockito.kotlin.verify
 import java.util.concurrent.CountDownLatch
 import java.util.concurrent.Executors
+import java.util.concurrent.TimeUnit
 import com.spotify.telemetry.v1.Types.LibraryTraces.Trace.EvaluationTrace.EvaluationErrorCode as ProtoErrorCode
 import com.spotify.telemetry.v1.Types.LibraryTraces.Trace.EvaluationTrace.EvaluationReason as ProtoReason
 import com.spotify.telemetry.v1.Types.LibraryTraces.Trace.RequestTrace.Status as ProtoStatus
@@ -743,6 +744,31 @@ class TelemetryTest {
             ).upload(JsonObject(emptyMap()))
 
             verify(logger, timeout(5000)).logMessage(eq("Telemetry upload failed: HTTP 500"), any(), anyOrNull())
+        } finally {
+            mockWebServer.shutdown()
+        }
+    }
+
+    @Test
+    fun testUploadDoesNotBlockTheDispatcherThread() {
+        val mockWebServer = MockWebServer()
+        mockWebServer.start()
+        try {
+            mockWebServer.enqueue(MockResponse().setResponseCode(200).setHeadersDelay(2, TimeUnit.SECONDS))
+            val uploader = TelemetryUploader(
+                clientSecret = "secret",
+                httpClient = OkHttpClient(),
+                baseUrl = mockWebServer.url("/"),
+                // Unconfined runs the coroutine on the caller's thread until its first suspension
+                scope = CoroutineScope(Dispatchers.Unconfined),
+                debugLogger = null
+            )
+
+            val start = System.nanoTime()
+            uploader.upload(JsonObject(emptyMap()))
+            val elapsedMs = (System.nanoTime() - start) / 1_000_000
+
+            assertTrue("upload() blocked the caller for ${elapsedMs}ms", elapsedMs < 1000)
         } finally {
             mockWebServer.shutdown()
         }

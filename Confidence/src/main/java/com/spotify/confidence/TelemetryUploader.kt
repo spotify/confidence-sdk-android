@@ -1,5 +1,6 @@
 package com.spotify.confidence
 
+import com.spotify.confidence.client.await
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.launch
 import kotlinx.serialization.json.JsonObject
@@ -27,7 +28,7 @@ internal class TelemetryUploader(
                     .url(baseUrl.newBuilder().addPathSegments("v1/telemetry:upload").build())
                     .post(body.toRequestBody("application/json".toMediaType()))
                     .build()
-                httpClient.newCall(request).execute().use {
+                httpClient.newCall(request).await().use {
                     if (!it.isSuccessful) {
                         debugLogger?.logMessage(message = "Telemetry upload failed: HTTP ${it.code}")
                     }
